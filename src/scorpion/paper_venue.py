@@ -15,6 +15,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from contextlib import suppress
+from copy import deepcopy
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -36,6 +37,7 @@ from .delivery import (
 )
 from .execution_model import strict_paper_schedule
 from .fail_safe_control import NoTradeSafetyLatch
+from .paper_journal_view import TrustedPaperJournalView
 from .provenance import stable_hash
 from .session_calendar import session_hours
 from .session_service import (
@@ -176,6 +178,10 @@ class AlpacaEquityPaperVenue:
         self, account_id: str, *, transport: Transport = _send,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
+        if transport is _send:
+            from .paper_storage_safety import require_paper_storage_runtime
+
+            require_paper_storage_runtime()
         self.account_id = _uuid(account_id)
         self._key = os.environ.get("SCORPION_ALPACA_PAPER_KEY", "").strip()
         self._secret = os.environ.get("SCORPION_ALPACA_PAPER_SECRET", "").strip()
@@ -390,7 +396,8 @@ class VerifiedPrefixReader:
         self._rows.extend(additions)
         self._length, self._digest = len(prefix), identity
         self.decoded_records += len(additions)
-        return tuple(self._rows)
+        # Callers cannot mutate an already authenticated parse cache.
+        return deepcopy(tuple(self._rows))
 
 
 def _durable_prefix(
@@ -434,16 +441,22 @@ def request_from_live_journal(
     ledger_report: PaperDeliveryReport, exit_limit: Decimal | None = None,
     expected_record_sha256: str | None = None,
     prefix_reader: VerifiedPrefixReader | None = None,
+    journal_view: TrustedPaperJournalView | None = None,
 ) -> PaperOrderRequest:
     """Bind the dispatch to a frozen, durable current-session intention.
 
     Exit prices are independently supplied by the operator, never inferred from
     a synthetic fill. The pilot supports only one exit per call.
     """
-    receipt, rows = _durable_prefix(path, prefix_reader)
-    if not 1 <= seq <= len(rows):
+    if journal_view is not None and prefix_reader is not None:
+        raise PaperDeliveryError("ambiguous journal verification capability")
+    receipt, rows = (
+        journal_view.read(path) if journal_view is not None else _durable_prefix(path, prefix_reader)
+    )
+    indexed = {row["seq"]: row for row in rows}
+    if seq not in indexed or not rows:
         raise PaperDeliveryError("requested intent is not durable")
-    start, row = rows[0], rows[seq - 1]
+    start, row = rows[0], indexed[seq]
     if expected_record_sha256 is not None and stable_hash(row) != expected_record_sha256:
         raise PaperDeliveryError("candidate differs from durable journal")
     rules = load_forward_rules()
@@ -460,7 +473,9 @@ def request_from_live_journal(
                or r.get("action") == "blocked:conflicting_signal_create" for r in rows)
     ):
         raise PaperDeliveryError("live paper journal scope or continuity conflict")
-    features = paper_features_from_records(receipt, rows)
+    features = journal_view.features() if journal_view is not None else paper_features_from_records(
+        receipt, rows,
+    )
     if features.refusals:
         raise PaperDeliveryError("invalid durable intent features")
     created = _time(row.get("ts_utc"))
@@ -498,7 +513,7 @@ def request_from_live_journal(
         limit = paper_money(feature.features["limit"], positive=True)
         if qty * limit > rules.paper_notional_usd:
             raise PaperDeliveryError("frozen paper notional exceeded")
-        material = (rows[feature.decision_seq - 1], row)
+        material = (indexed[feature.decision_seq], row)
     elif row.get("kind") == "conditional_exit_intent":
         if (
             exit_limit is None or row.get("status") != "PAPER_INTENT_ONLY"
@@ -546,6 +561,7 @@ def dispatch_paper_intent(
     supervisor_guard: Callable[[], bool] = lambda: True,
     expected_record_sha256: str | None = None,
     prefix_reader: VerifiedPrefixReader | None = None,
+    journal_view: TrustedPaperJournalView | None = None,
 ) -> PaperDeliveryReport:
     """Explicit invocation. Persist first, send once, never retry a side effect.
 
@@ -564,6 +580,7 @@ def dispatch_paper_intent(
         journal, seq, policy=ledger.policy, now=clock(),
         ledger_report=status, exit_limit=exit_limit,
         expected_record_sha256=expected_record_sha256, prefix_reader=prefix_reader,
+        journal_view=journal_view,
     )
     # Recheck the actual safety state immediately before reserving and sending.
     if not _latch_ok(latch_path):
@@ -582,6 +599,7 @@ def dispatch_paper_intent(
             journal, seq, policy=ledger.policy, now=clock(),
             ledger_report=status, exit_limit=exit_limit,
             expected_record_sha256=expected_record_sha256, prefix_reader=prefix_reader,
+            journal_view=journal_view,
         )
         if latest.intent_sha256 != req.intent_sha256:
             return reserved

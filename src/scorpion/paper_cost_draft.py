@@ -66,6 +66,7 @@ class CostDraftReceipt:
     certifies_economics: bool = False
     authorizes_training: bool = False
     authorizes_orders: bool = False
+    raw_semantics_verified: bool = False
 
 
 def _pin(path: Path, pin: str, *, limit: int = _MAX_INPUT) -> bytes:
@@ -153,6 +154,7 @@ def _material(
     admission: PaperOutcomeAdmission, *, outcome_draft: Path, outcome_draft_pin: str,
     cost_policy: Path, cost_policy_pin: str, source: Path, source_pin: str,
     fee_source: Path, quote_source: Path,
+    coverage_source: Path | None = None,
 ) -> tuple[dict[str, object], CostDraftReceipt]:
     outcome = verify_reviewed_outcomes(
         admission, draft_path=outcome_draft, draft_pin=outcome_draft_pin,
@@ -167,14 +169,19 @@ def _material(
         _bounded_bytes(cost_policy, 65536), cost_policy_pin, outcome.trust_sha256,
     )
     data = _unique_json(_pin(source, source_pin))
-    _fields(data, {
+    fields = {
         "schema", "authority", "account_ref", "market_source_id", "journal_sha256",
         "outcome_export_sha256", "fee_source_sha256", "quote_source_sha256",
         "observed_through_ts_utc", "collected_ts_utc", "complete_fee_export",
         "fees", "quotes", "session_coverage",
-    })
+    }
+    raw_normalized = data.get("schema") == "scorpion.paper-cost-source.v3"
+    if raw_normalized:
+        fields.add("normalization")
+    _fields(data, fields)
     if (
-        data["schema"] not in ("scorpion.paper-cost-source.v1", "scorpion.paper-cost-source.v2")
+        data["schema"] not in ("scorpion.paper-cost-source.v1", "scorpion.paper-cost-source.v2",
+                               "scorpion.paper-cost-source.v3")
         or data["authority"] != "RESEARCH_ONLY"
         or data["account_ref"] != outcome.account_ref
         or data["market_source_id"] != policy.market_source_id
@@ -184,6 +191,14 @@ def _material(
         or data["complete_fee_export"] is not True
     ):
         raise ValueError("cost normalized source scope")
+    if raw_normalized:
+        from .paper_raw_evidence import verify_cost_source_material
+
+        verify_cost_source_material(
+            data, admission, outcome_draft=outcome_draft, outcome_draft_pin=outcome_draft_pin,
+            cost_policy=cost_policy, cost_policy_pin=cost_policy_pin,
+            fee_source=fee_source, quote_source=quote_source, coverage_source=coverage_source,
+        )
     fee_pin, quote_pin = _text(data["fee_source_sha256"]), _text(data["quote_source_sha256"])
     fee_raw = _pin(fee_source, fee_pin)
     quote_raw = _pin(quote_source, quote_pin)
@@ -291,6 +306,7 @@ def _material(
     receipt = CostDraftReceipt(
         source_pin, fee_pin, quote_pin, hashlib.sha256(raw).hexdigest(), outcome.export_sha256,
         len(by_call), len(fees), len(marks), tuple(withheld),
+        raw_semantics_verified=raw_normalized or data["schema"] == "scorpion.paper-cost-source.v2",
     )
     return material, receipt
 
@@ -299,11 +315,13 @@ def prepare_cost_draft(
     admission: PaperOutcomeAdmission, *, outcome_draft: Path, outcome_draft_pin: str,
     cost_policy: Path, cost_policy_pin: str, source: Path, source_pin: str,
     fee_source: Path, quote_source: Path, output: Path,
+    coverage_source: Path | None = None,
 ) -> CostDraftReceipt:
     material, receipt = _material(
         admission, outcome_draft=outcome_draft, outcome_draft_pin=outcome_draft_pin,
         cost_policy=cost_policy, cost_policy_pin=cost_policy_pin, source=source,
         source_pin=source_pin, fee_source=fee_source, quote_source=quote_source,
+        coverage_source=coverage_source,
     )
     _private_write(output, canonical_json(material).encode())
     return receipt
@@ -314,12 +332,14 @@ def verify_cost_draft(
     cost_policy: Path, cost_policy_pin: str, source: Path, source_pin: str,
     fee_source: Path, quote_source: Path, draft: Path, draft_pin: str,
     reviewed: Path, collector_signature: str, reviewer_signature: str,
+    coverage_source: Path | None = None,
 ) -> PaperExecutionCostReport:
     """Rebuild deterministic content, then apply the existing dual-signature gate."""
     material, receipt = _material(
         admission, outcome_draft=outcome_draft, outcome_draft_pin=outcome_draft_pin,
         cost_policy=cost_policy, cost_policy_pin=cost_policy_pin, source=source,
         source_pin=source_pin, fee_source=fee_source, quote_source=quote_source,
+        coverage_source=coverage_source,
     )
     frozen = _pin(draft, draft_pin)
     if draft_pin != receipt.draft_sha256 or frozen != canonical_json(material).encode():

@@ -3,7 +3,30 @@
 Trading-control research stack for **Scorpion Capital**: MoneyForFun Discord options signals,
 deterministic signal/replay infrastructure, and a Ross-style gapper research desk.
 
-## Status (2026-09-08)
+## Paper evidence and assurance (2026-12-02)
+
+The current supervised paper extension adds strict stream/REST reconciliation,
+active-writer journal verification, independently operated checkpoint custody,
+original-source account closeout, late-activity surveillance, and fixed-plan
+research diagnostics. The assurance graph explains missing or conflicting
+proofs; the evidence-acquisition planner ranks concrete research repairs; the
+offline runtime lab exercises real failure paths without a broker connection.
+
+Start with [Paper assurance and research lab](docs/PAPER_ASSURANCE_LAB.md) and
+[Baseline attestation](docs/APEX_BASELINE_ATTESTATION.md). Existing APIs and
+historical strategy rules remain available. These capabilities do not establish
+profitable performance, independently deployed custody, or live-trading readiness.
+
+```sh
+python -m scorpion paper-runtime-lab
+python -m scorpion paper-storage-check
+```
+
+The first command uses only fixed synthetic accounts and temporary files. The
+second reports whether the linked SQLite release meets the paper runtime gate;
+it does not certify the deployment filesystem.
+
+## Original V2 status (2026-09-08)
 
 | Layer | State |
 |---|---|

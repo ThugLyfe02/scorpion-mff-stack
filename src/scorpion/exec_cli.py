@@ -279,6 +279,7 @@ async def _run_session(args: argparse.Namespace) -> int:
     try:
         journal = Journal(
             state_dir() / "journal" / f"{today.isoformat()}.jsonl", require_lossless=True,
+            retain_durable_view=worker_enabled,
         )
     except (OSError, JournalError) as exc:
         latch.trip(f"journal_start:{type(exc).__name__}")
@@ -427,7 +428,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     run.add_argument("--capture-market", action="store_true", help="bounded paper quote capture")
     run.add_argument("--authorize-paper-worker", action="store_true")
     run.add_argument("--paper-worker-config", type=Path)
-    run.add_argument("--paper-stream-hints", action="store_true")
+    run.add_argument("--paper-stream-hints", "--paper-trade-updates",
+                     dest="paper_stream_hints", action="store_true")
     run.add_argument("--paper-worker-sha256")
     run.add_argument("--paper-risk-policy", type=Path)
     run.add_argument("--paper-ledger", type=Path)
@@ -540,6 +542,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     cost_draft = sub.add_parser("paper-prepare-costs")
     cost_review = sub.add_parser("paper-verify-reviewed-costs")
     for command in (cost_draft, cost_review):
+        command.add_argument("--coverage-source", type=Path)
         for name in ("outcome-draft", "cost-policy", "cost-source", "fee-source", "quote-source"):
             command.add_argument("--" + name, type=Path, required=True)
         for name in ("outcome-draft-sha256", "cost-policy-sha256", "cost-source-sha256"):
@@ -661,7 +664,57 @@ def main(argv: Sequence[str] | None = None) -> int:
     pull.add_argument("--estimate", action="store_true")
     pull.add_argument("--approve-cost", action="store_true")
     pull.add_argument("--out", type=Path)
+    from .paper_checkpoint_cli import (
+        dispatch_checkpoint_command,
+        register_checkpoint_commands,
+    )
+    from .paper_diagnostics_cli import register_diagnostics_parser, run_diagnostics
+    from .paper_evidence_cli import register_evidence_commands, run_evidence_command
+
+    register_checkpoint_commands(sub)
+    register_evidence_commands(sub)
+    register_diagnostics_parser(sub)
+    assurance = sub.add_parser("paper-assurance-case")
+    assurance.add_argument("--case", type=Path, required=True)
+    assurance.add_argument("--case-sha256", required=True)
+    assurance.add_argument("--as-of", required=True)
+    assurance.add_argument("--out", type=Path)
+    runtime_lab = sub.add_parser("paper-runtime-lab")
+    runtime_lab.add_argument("--out", "--output", dest="out", type=Path)
     args = parser.parse_args(argv)
+
+    checkpoint_result = dispatch_checkpoint_command(args)
+    if checkpoint_result is not None:
+        return checkpoint_result
+    evidence_result = run_evidence_command(args)
+    if evidence_result is not None:
+        return evidence_result
+    if args.command in {"paper-research-diagnostics", "paper-evidence-acquisition-plan"}:
+        return run_diagnostics(args)
+    if args.command == "paper-assurance-case":
+        try:
+            from .paper_assurance_case import run_assurance_command
+        except ImportError:
+            _print({"ok": False, "reason": "paper_evidence_dependency_required"})
+            return 1
+        assurance_result = run_assurance_command(args)
+        assert assurance_result is not None
+        return assurance_result
+    if args.command == "paper-runtime-lab":
+        from .paper_artifact_io import publish_private_artifact
+        from .paper_runtime_lab import run_paper_runtime_lab
+        from .provenance import canonical_json
+
+        try:
+            lab_report = run_paper_runtime_lab()
+            encoded = canonical_json(lab_report)
+            if args.out is not None:
+                publish_private_artifact(args.out, encoded.encode())
+            print(encoded)
+            return 0 if lab_report.passed else 1
+        except (ValueError, OSError) as exc:
+            _print({"ok": False, "reason": type(exc).__name__, "authorizes_orders": False})
+            return 1
 
     if args.command == "paper-feed-probe":
         from .databento_feed import DatabentoLiveClient
@@ -744,18 +797,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sqlite3.Error) as exc:
             _print({"ok": False, "reason": type(exc).__name__})
             return 1
-    if args.command == "paper-storage-check":
-        import sqlite3
-
-        from .paper_storage_safety import sqlite_wal_patch_supported
-
-        supported = sqlite_wal_patch_supported()
-        _print({
-            "sqlite_version": sqlite3.sqlite_version,
-            "upstream_wal_reset_fix_release": supported,
-            "certifies_deployment_storage": False, "authorizes_orders": False,
-        })
-        return 0 if supported else 1
     if args.command == "paper-research-closeout":
         from dataclasses import asdict
 
@@ -899,7 +940,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         outcome_draft_pin=args.outcome_draft_sha256,
                         cost_policy=args.cost_policy, cost_policy_pin=args.cost_policy_sha256,
                         source=args.cost_source, source_pin=args.cost_source_sha256,
-                        fee_source=args.fee_source, quote_source=args.quote_source, output=args.out,
+                        fee_source=args.fee_source, quote_source=args.quote_source,
+                        coverage_source=args.coverage_source, output=args.out,
                     )
                     _print(asdict(cost_draft_receipt))
                     return 1 if cost_draft_receipt.withheld else 0
@@ -909,6 +951,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     cost_policy=args.cost_policy, cost_policy_pin=args.cost_policy_sha256,
                     source=args.cost_source, source_pin=args.cost_source_sha256,
                     fee_source=args.fee_source, quote_source=args.quote_source,
+                    coverage_source=args.coverage_source,
                     draft=args.cost_draft, draft_pin=args.cost_draft_sha256,
                     reviewed=args.cost_export,
                     collector_signature=read_signature(args.cost_collector_signature),
