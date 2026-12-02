@@ -248,24 +248,65 @@ def _position(arm: Arm, row: TapeRow, history: list[float]) -> float:
     return float(value > arm.threshold if arm.kind == "MOMENTUM" else value < -arm.threshold)
 
 
-def evaluate(plan: Plan, tape: dict[date, TapeRow], tape_pin: str, as_of: datetime) -> ArenaReport:
+def shared_position_panels(
+    arms: tuple[Arm, ...], rows: tuple[TapeRow | None, ...],
+) -> tuple[tuple[float | None, ...], ...]:
+    """Exact causal feature sharing, scoped to one invocation and data prefix."""
+    lookbacks = sorted({a.lookback for a in arms if a.kind in {"MOMENTUM", "REVERSION"}})
+    history: list[float] = []
+    panels: list[list[float | None]] = [[] for _ in arms]
+    for row in rows:
+        if row is None:
+            history.clear()
+            for panel in panels:
+                panel.append(None)
+            continue
+        history.append(row.prior_return)
+        means = {n: statistics.fmean(history[-n:]) for n in lookbacks if len(history) >= n}
+        for arm, panel in zip(arms, panels, strict=True):
+            if arm.kind not in {"MOMENTUM", "REVERSION"}:
+                panel.append(_position(arm, row, history))
+                continue
+            mean = means.get(arm.lookback)
+            if mean is None:
+                panel.append(0)
+            elif arm.kind == "MOMENTUM":
+                panel.append(float(mean > arm.threshold))
+            else:
+                panel.append(float(mean < -arm.threshold))
+    return tuple(tuple(panel) for panel in panels)
+
+
+def evaluate(
+    plan: Plan, tape: dict[date, TapeRow], tape_pin: str, as_of: datetime,
+    *, shared: bool = False,
+) -> ArenaReport:
     if as_of.tzinfo is None or as_of.utcoffset() is None or as_of > datetime.now(UTC):
         raise ValueError("aegis cutoff")
     elapsed = tuple(day for day in plan.sessions
                     if (hours := session_hours(day)) is not None and hours[1] <= as_of)
     reference = next(a for a in plan.arms if a.kind == "REFERENCE")
     panels: dict[str, tuple[ShadowDay, ...]] = {}
-    for arm in plan.arms:
+    positions: tuple[tuple[float | None, ...], ...] | None = None
+    if shared:
+        positions = shared_position_panels(plan.arms, tuple(tape.get(day) for day in elapsed))
+    for index, arm in enumerate(plan.arms):
         history: list[float] = []
         generated: list[ShadowDay] = []
-        for day in elapsed:
+        for offset, day in enumerate(elapsed):
             row = tape.get(day)
             if row is None:
                 history.clear()
                 generated.append(ShadowDay(day, None, None, None, None, None, None, "UNKNOWN"))
                 continue
-            history.append(row.prior_return)
-            exposure = _position(arm, row, history)
+            if positions is None:
+                history.append(row.prior_return)
+                exposure = _position(arm, row, history)
+            else:
+                measured = positions[index][offset]
+                if measured is None:
+                    raise ValueError("shared feature roster mismatch")
+                exposure = measured
             # Same conservative round-trip spread and fee convention for every arm.
             gross = exposure*row.market_return*10000
             benchmark = exposure*row.benchmark_return*10000
@@ -342,6 +383,7 @@ def evaluate(plan: Plan, tape: dict[date, TapeRow], tape_pin: str, as_of: dateti
 
 
 def run_arena(plan_path: Path, plan_pin: str, tape_path: Path, tape_pin: str,
-              as_of: datetime) -> ArenaReport:
+              as_of: datetime, *, shared: bool = False) -> ArenaReport:
     plan = load_plan(plan_path, plan_pin)
-    return evaluate(plan, load_tape(tape_path, tape_pin, plan, as_of), tape_pin, as_of)
+    return evaluate(plan, load_tape(tape_path, tape_pin, plan, as_of), tape_pin, as_of,
+                    shared=shared)

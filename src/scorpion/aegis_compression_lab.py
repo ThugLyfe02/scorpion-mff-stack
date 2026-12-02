@@ -7,13 +7,12 @@ from __future__ import annotations
 
 import hashlib
 import platform
-import statistics
 import time
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
-from .aegis_arena import Arm, TapeRow, _position
+from .aegis_arena import Arm, TapeRow, _position, shared_position_panels
 from .aegis_singularity import _p99
 from .provenance import stable_hash
 
@@ -46,30 +45,7 @@ def shared_features(work: Workload) -> tuple[tuple[float | None, ...], ...]:
     Uses the same fmean and history reset semantics; no approximation,
     lookahead, retained global cache or changed execution policy.
     """
-    lookbacks = sorted({a.lookback for a in work.arms
-                        if a.kind in {"MOMENTUM", "REVERSION"}})
-    history: list[float] = []
-    panels: list[list[float | None]] = [[] for _ in work.arms]
-    for row in work.rows:
-        if row is None:
-            history.clear()
-            for panel in panels:
-                panel.append(None)
-            continue
-        history.append(row.prior_return)
-        means = {n: statistics.fmean(history[-n:]) for n in lookbacks if len(history) >= n}
-        for arm, panel in zip(work.arms, panels, strict=True):
-            if arm.kind not in {"MOMENTUM", "REVERSION"}:
-                panel.append(_position(arm, row, history))
-                continue
-            mean = means.get(arm.lookback)
-            if mean is None:
-                panel.append(0.0)
-            elif arm.kind == "MOMENTUM":
-                panel.append(float(mean > arm.threshold))
-            else:
-                panel.append(float(mean < -arm.threshold))
-    return tuple(tuple(panel) for panel in panels)
+    return shared_position_panels(work.arms, work.rows)
 
 
 def fixture(index: int) -> Workload:
