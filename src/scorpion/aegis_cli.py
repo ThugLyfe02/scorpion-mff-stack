@@ -72,6 +72,9 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         singularity.add_argument("--"+field+"-sha256", required=True)
     singularity.add_argument("--as-of", required=True)
     singularity.add_argument("--out", type=Path, required=True)
+    compression = sub.add_parser("aegis-compression-lab")
+    compression.add_argument("--samples", type=int, default=100)
+    compression.add_argument("--out", type=Path, required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -84,12 +87,21 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-verify-registration", "aegis-mirage", "aegis-axiom", "aegis-court", "aegis-hydra",
         "aegis-parallax", "aegis-omega", "aegis-foundry", "aegis-ghost", "aegis-review-cycle",
         "aegis-verify-cycle-custody", "aegis-darwin", "aegis-firewall", "aegis-singularity",
+        "aegis-compression-lab",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-compression-lab":
+            from .aegis_compression_lab import run_compression_lab
+
+            benchmark = run_compression_lab(args.samples)
+            raw = canonical_json(benchmark)
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0 if benchmark.all_equal else 1
         if args.command == "aegis-singularity":
             from .aegis_singularity import review_singularity
 
