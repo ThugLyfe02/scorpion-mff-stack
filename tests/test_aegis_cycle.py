@@ -7,6 +7,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from scorpion.aegis_custody import DOMAIN, GENESIS, verify_cycle_custody
 from scorpion.aegis_cycle import Source, review_cycle
+from scorpion.aegis_darwin import assess_agents
 from scorpion.aegis_hydra import Answer, answer_commitment
 from scorpion.provenance import canonical_json
 
@@ -93,3 +94,9 @@ def test_review_cycle_rebuilds_inputs_and_withholds_on_validator_failure(tmp_pat
         verify_cycle_custody(**(params | {"receipt": tampered}))
     with pytest.raises(ValueError, match="scope"):
         verify_cycle_custody(**(params | {"expected_parent": "1"*64}))
+
+    accountability = assess_agents(court.path, court.sha256, hydra.path, hydra.sha256,
+                                   as_of=now)
+    assert len(accountability.plans) == 4
+    assert all(p.disposition == "IMPROVEMENT_REVIEW" for p in accountability.plans)
+    assert not accountability.authorizes_training and not accountability.authorizes_promotion
