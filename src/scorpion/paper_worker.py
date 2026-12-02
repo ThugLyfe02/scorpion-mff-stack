@@ -377,7 +377,10 @@ class SupervisedPaperWorker:
             )
             record(result, "worker_shutdown_reconcile")
             for order in result.orders:
-                if order.observation and not order.observation.terminal and not order.cancel_requested:
+                if (
+                    order.observation and not order.observation.terminal
+                    and not order.cancel_requested
+                ):
                     result = cancel_paper_order(
                         self._ledger, self._venue, client_id=order.client_id,
                         expected_head=self._head, clock=self._clock,

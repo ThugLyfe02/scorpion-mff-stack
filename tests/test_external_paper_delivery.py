@@ -832,6 +832,60 @@ def test_collector_unsigned_draft_then_independent_signed_admission(
     assert result.labels[0].observed_fill_target == 0
     assert not result.authorizes_training
 
+    # Compile complete account cash evidence from a separate opening capture.
+    from scorpion.paper_round_trip_draft import prepare_round_trip, verify_round_trip
+
+    opening_path = tmp_path / "opening.json"
+    opening = collect_venue_artifact(
+        account_id=ACCOUNT, session_date=DAY, output=opening_path, opening=True,
+        transport=_capture_transport({"orders": [], "positions": [], "cash": "1000"}, []),
+        clock=lambda: OPEN-timedelta(minutes=5),
+    )
+    all_fees = tmp_path / "all-fees.csv"
+    all_fees.write_text("venue_order_id,fees_usd,rebates_usd\n" + VENUE + ",0,0\n")
+    activity = tmp_path / "activity.json"
+    activity.write_text(json.dumps({
+        "schema": "scorpion.paper-account-activity.v1", "authority": "RESEARCH_ONLY",
+        "account_ref": ACCOUNT, "session_date": DAY.isoformat(),
+        "opening_source_sha256": opening.source_artifact_sha256,
+        "closing_source_sha256": receipt.source_artifact_sha256,
+        "fee_source_sha256": hashlib.sha256(all_fees.read_bytes()).hexdigest(),
+        "observed_through_ts_utc": collected.isoformat(), "collected_ts_utc": reviewed.isoformat(),
+        "complete_account_activity": True, "no_nontrade_cash_movements": True,
+    }))
+    round_input = dict(
+        outcome_draft=draft, outcome_draft_pin=draft_pin, opening_source=opening_path,
+        opening_pin=opening.source_artifact_sha256, activity_source=activity,
+        activity_pin=hashlib.sha256(activity.read_bytes()).hexdigest(), fee_source=all_fees,
+        audit=audit_path, worker_config=tmp_path / "worker.json", worker_pin=auth.digest,
+        risk_path=tmp_path / "risk.json", ledger_path=obj.path, ledger_head=report.chain_sha256,
+    )
+    signed_entry = admission(signed, signed.read_bytes())
+    round_path = tmp_path / "round-draft.json"
+    round_receipt = prepare_round_trip(signed_entry, **round_input, output=round_path)
+    assert round_receipt.reconstructed_cash_usd == Decimal("1000")
+    assert round_receipt.all_order_fee_rows == 1 and round_receipt.exits == 0
+    round_payload = json.loads(round_path.read_bytes())
+    assert round_payload["reviewed_ts_utc"] is None
+    round_payload["reviewed_ts_utc"] = reviewed.isoformat()
+    round_final = tmp_path / "round-final.json"
+    round_raw = json.dumps(round_payload).encode()
+    round_final.write_bytes(round_raw)
+    round_report = verify_round_trip(
+        signed_entry, **round_input, draft=round_path, draft_pin=round_receipt.draft_sha256,
+        reviewed=round_final,
+        collector_signature=collector.sign(b"scorpion.paper-round-trip.v1:collector\x00"+round_raw)
+        .hex(),
+        reviewer_signature=reviewer.sign(b"scorpion.paper-round-trip.v1:reviewer\x00"+round_raw)
+        .hex(),
+    )
+    assert round_report.cash_difference_usd == 0
+    assert round_report.blockers == ("no_observed_filled_entry_routes",)
+    assert not round_report.authorizes_training
+    all_fees.write_text("venue_order_id,fees_usd,rebates_usd\n" + VENUE + ",1,0\n")
+    with pytest.raises(ValueError, match="pin or size"):
+        prepare_round_trip(signed_entry, **round_input, output=tmp_path / "bad-round.json")
+
     # Even two valid signatures cannot alter the frozen normalization.
     data["orders"][0]["state"] = "REJECTED"
     changed = tmp_path / "changed-review.json"

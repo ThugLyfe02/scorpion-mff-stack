@@ -1165,3 +1165,35 @@ def test_adaptive_research_reverifies_signed_baseline_and_preserves_holdout(tmp_
     kwargs["plan_pin"] = put(plan_path, plan)
     with pytest.raises(ValueError, match="holdout identity conflict"):
         evaluate_adaptive_research(**kwargs)
+
+
+def test_closeout_signed_cohort_keeps_missing_and_legacy_quote_sources(signed_cohort, monkeypatch):
+    from scorpion.paper_research_closeout import evaluate_closeout
+
+    ctx = signed_cohort
+    plan = ctx.root / "closeout.json"
+    pin = put(plan, {
+        "schema": "scorpion.paper-closeout-plan.v1", "authority": "RESEARCH_ONLY",
+        "cohort_sha256": ctx.pin, "registered_ts_utc": REGISTERED.isoformat(),
+        "benchmark": "SPY", "horizon_seconds": 900, "delay_seconds": [0, 60, 120],
+        "markout_seconds": 60, "minimum_prior_sessions": 5, "max_mark_age_ms": 2000,
+    })
+    index = ctx.root / "closeout-quotes.json"
+    put(index, {"schema": "scorpion.paper-closeout-quotes.v1", "sessions": []})
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return AS_OF.astimezone(tz)
+
+    monkeypatch.setattr("scorpion.paper_research_closeout.datetime", FixedClock)
+    report = evaluate_closeout(
+        plan_path=plan, plan_pin=pin, cohort_path=ctx.cohort, inputs_path=ctx.inputs,
+        trust_path=ctx.trust, cost_policy_path=ctx.cost_policy, quote_inputs=index, as_of=AS_OF,
+    )
+    assert len(report.sessions) == 4
+    assert report.sessions[-1][1] == "SESSION_EVIDENCE_UNQUALIFIED"
+    assert report.paired_routes == report.evaluated_fill_targets == 0
+    assert len(report.opportunities) == 2
+    assert all(row.benchmark_relative_bps == (None, None, None) for row in report.opportunities)
+    assert not report.authorizes_orders and not report.authorizes_training
