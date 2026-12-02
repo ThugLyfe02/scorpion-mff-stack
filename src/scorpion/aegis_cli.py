@@ -61,11 +61,11 @@ def run_aegis(args: argparse.Namespace) -> int | None:
             print(raw)
             return 0
         if args.command == "aegis-axiom":
-            from .aegis_axiom import diff_reports, load_graph
+            from .aegis_axiom import EvidenceDiff, diff_reports, load_graph
 
             current = load_graph(args.graph, args.graph_sha256,
                                  as_of=datetime.fromisoformat(args.as_of))
-            diff = ()
+            diff: tuple[EvidenceDiff, ...] = ()
             if args.before:
                 previous = load_graph(args.graph, args.graph_sha256,
                                       as_of=datetime.fromisoformat(args.before))
