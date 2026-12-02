@@ -24,3 +24,4 @@ def test_shared_full_report_byte_equivalence(values):
     old = evaluate(plan, tape, "c"*64, now)
     new = evaluate(plan, tape, "c"*64, now, shared=True)
     assert canonical_json(old) == canonical_json(new)
+    assert canonical_json(old) == canonical_json(evaluate(plan, tape, "c"*64, now, adaptive=True))

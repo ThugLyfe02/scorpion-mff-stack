@@ -248,6 +248,20 @@ def _position(arm: Arm, row: TapeRow, history: list[float]) -> float:
     return float(value > arm.threshold if arm.kind == "MOMENTUM" else value < -arm.threshold)
 
 
+def prefer_shared_features(arms: tuple[Arm, ...], sessions: int) -> bool:
+    """Conservative research-only heuristic; no outcomes or timing-based selection.
+
+    The dense synthetic atlas supports investigating this rule, not universal
+    superiority. Small or unfamiliar workloads retain the reference path.
+    """
+    rolling = tuple(a for a in arms if a.kind in {"MOMENTUM", "REVERSION"})
+    unique = len({a.lookback for a in rolling})
+    return (
+        sessions >= 32 and len(rolling) >= 64 and unique > 0
+        and len(rolling) >= 4*unique and len(rolling)*4 >= len(arms)*3
+    )
+
+
 def shared_position_panels(
     arms: tuple[Arm, ...], rows: tuple[TapeRow | None, ...],
 ) -> tuple[tuple[float | None, ...], ...]:
@@ -279,7 +293,7 @@ def shared_position_panels(
 
 def evaluate(
     plan: Plan, tape: dict[date, TapeRow], tape_pin: str, as_of: datetime,
-    *, shared: bool = False,
+    *, shared: bool = False, adaptive: bool = False,
 ) -> ArenaReport:
     if as_of.tzinfo is None or as_of.utcoffset() is None or as_of > datetime.now(UTC):
         raise ValueError("aegis cutoff")
@@ -288,7 +302,9 @@ def evaluate(
     reference = next(a for a in plan.arms if a.kind == "REFERENCE")
     panels: dict[str, tuple[ShadowDay, ...]] = {}
     positions: tuple[tuple[float | None, ...], ...] | None = None
-    if shared:
+    if shared and adaptive:
+        raise ValueError("choose only one research optimization mode")
+    if shared or (adaptive and prefer_shared_features(plan.arms, len(elapsed))):
         positions = shared_position_panels(plan.arms, tuple(tape.get(day) for day in elapsed))
     for index, arm in enumerate(plan.arms):
         history: list[float] = []
@@ -383,7 +399,7 @@ def evaluate(
 
 
 def run_arena(plan_path: Path, plan_pin: str, tape_path: Path, tape_pin: str,
-              as_of: datetime, *, shared: bool = False) -> ArenaReport:
+              as_of: datetime, *, shared: bool = False, adaptive: bool = False) -> ArenaReport:
     plan = load_plan(plan_path, plan_pin)
     return evaluate(plan, load_tape(tape_path, tape_pin, plan, as_of), tape_pin, as_of,
-                    shared=shared)
+                    shared=shared, adaptive=adaptive)

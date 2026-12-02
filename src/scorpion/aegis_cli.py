@@ -16,7 +16,9 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         for field in ("plan-sha256", "tape-sha256", "as-of"):
             arena.add_argument("--"+field, required=True)
         if name == "aegis-arena":
-            arena.add_argument("--shared-features", action="store_true")
+            modes = arena.add_mutually_exclusive_group()
+            modes.add_argument("--shared-features", action="store_true")
+            modes.add_argument("--adaptive-features", action="store_true")
         if name == "aegis-record-attempt":
             arena.add_argument("--previous-sha256", required=True)
     register = sub.add_parser("aegis-verify-registration")
@@ -314,6 +316,7 @@ def run_aegis(args: argparse.Namespace) -> int | None:
             raw = canonical_json(run_arena(
                 args.plan, args.plan_sha256, args.tape, args.tape_sha256,
                 datetime.fromisoformat(args.as_of), shared=args.shared_features,
+                adaptive=args.adaptive_features,
             ))
         publish_private_artifact(args.out, raw.encode())
         print(raw)
