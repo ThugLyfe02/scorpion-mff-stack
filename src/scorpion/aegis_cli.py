@@ -22,6 +22,8 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         register.add_argument("--"+field, type=Path, required=True)
     for field in ("plan-sha256", "trust-sha256", "approval-sha256", "as-of"):
         register.add_argument("--"+field, required=True)
+    mirage = sub.add_parser("aegis-mirage")
+    mirage.add_argument("--out", type=Path, required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -31,13 +33,21 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
 def run_aegis(args: argparse.Namespace) -> int | None:
     if args.command not in {
         "aegis-arena", "aegis-record-attempt", "aegis-search-attempts", "aegis-immune",
-        "aegis-verify-registration",
+        "aegis-verify-registration", "aegis-mirage",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-mirage":
+            from .aegis_mirage import run_mirage
+
+            rehearsal = run_mirage()
+            raw = canonical_json(rehearsal)
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0 if rehearsal.passed else 1
         if args.command == "aegis-verify-registration":
             from .aegis_registration import verify_registration
 
