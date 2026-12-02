@@ -9,7 +9,7 @@ from .provenance import canonical_json
 
 
 def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    for name in ("aegis-arena", "aegis-record-attempt"):
+    for name in ("aegis-arena", "aegis-record-attempt", "aegis-immune"):
         arena = sub.add_parser(name)
         for field in ("plan", "tape", "out"):
             arena.add_argument("--"+field, type=Path, required=True)
@@ -24,7 +24,9 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
 
 
 def run_aegis(args: argparse.Namespace) -> int | None:
-    if args.command not in {"aegis-arena", "aegis-record-attempt", "aegis-search-attempts"}:
+    if args.command not in {
+        "aegis-arena", "aegis-record-attempt", "aegis-search-attempts", "aegis-immune",
+    }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
@@ -46,9 +48,18 @@ def run_aegis(args: argparse.Namespace) -> int | None:
             matches = search_attempts(tuple(args.receipts), head=args.head, query=args.query)
             print(canonical_json(matches))
             return 0
-        report = run_arena(args.plan, args.plan_sha256, args.tape, args.tape_sha256,
-                           datetime.fromisoformat(args.as_of))
-        raw = canonical_json(report)
+        if args.command == "aegis-immune":
+            from .aegis_immune import build_immune_report
+
+            raw = canonical_json(build_immune_report(
+                args.plan, args.plan_sha256, args.tape, args.tape_sha256,
+                datetime.fromisoformat(args.as_of),
+            ))
+        else:
+            raw = canonical_json(run_arena(
+                args.plan, args.plan_sha256, args.tape, args.tape_sha256,
+                datetime.fromisoformat(args.as_of),
+            ))
         publish_private_artifact(args.out, raw.encode())
         print(raw)
         return 0
