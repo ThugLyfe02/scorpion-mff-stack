@@ -41,17 +41,23 @@ def run_foundry() -> FoundryReport:
     )
     partial = replace(order, filled=3, average=Decimal("9.90"), state="PARTIAL",
                       updated=now+timedelta(seconds=1))
-    names = ("fill_race", "disconnect", "stale_snapshot", "missing_order", "rest_uncertain")
+    names = (
+        "fill_race", "disconnect", "stale_snapshot", "missing_order", "rest_uncertain",
+        "previously_ready", "duplicate_snapshot",
+    )
     cases = []
     for bits in itertools.product((False, True), repeat=len(names)):
         faults = tuple(name for name, present in zip(names, bits, strict=True) if present)
-        race, disconnect, stale, missing, uncertain = bits
+        race, disconnect, stale, missing, uncertain, prior_ready, duplicate = bits
         gate = PaperStreamGate()
         gate.subscribed()
         gate.accept(PaperTradeUpdate(
             "partial_fill", partial, stable_hash(partial), stable_hash(partial), partial.updated,
         ))
         token = gate.reconciliation_token()
+        if prior_ready:
+            if not gate.reconciled(token, clear=True, observations=(partial,)):
+                raise ValueError("foundry clean setup failed")
         if race:
             later = replace(partial, filled=4, updated=now+timedelta(seconds=2))
             gate.accept(PaperTradeUpdate(
@@ -61,8 +67,10 @@ def run_foundry() -> FoundryReport:
             gate.disconnected()
             gate.subscribed()
         observations = () if missing else (order if stale else partial,)
+        if duplicate and not missing:
+            observations = (*observations, *observations)
         admitted = gate.reconciled(token, clear=not uncertain, observations=observations)
-        expected = not any(bits)
+        expected = not any((race, disconnect, stale, missing, uncertain, duplicate))
         cases.append(FoundryCase(faults, expected, gate.state.ready,
                                  admitted == expected and gate.state.ready == expected))
     failures = [set(c.faults) for c in cases if not c.passed]
@@ -70,4 +78,4 @@ def run_foundry() -> FoundryReport:
                            if not any(other < f for other in failures)))
     rows = tuple(cases)
     return FoundryReport(rows, minimal, all(c.passed for c in rows),
-                         stable_hash(("foundry-v1", rows, minimal)))
+                         stable_hash(("foundry-v2", rows, minimal)))
