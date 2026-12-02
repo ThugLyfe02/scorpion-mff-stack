@@ -17,6 +17,11 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
             arena.add_argument("--"+field, required=True)
         if name == "aegis-record-attempt":
             arena.add_argument("--previous-sha256", required=True)
+    register = sub.add_parser("aegis-verify-registration")
+    for field in ("plan", "trust", "approval", "out"):
+        register.add_argument("--"+field, type=Path, required=True)
+    for field in ("plan-sha256", "trust-sha256", "approval-sha256", "as-of"):
+        register.add_argument("--"+field, required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -26,12 +31,25 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
 def run_aegis(args: argparse.Namespace) -> int | None:
     if args.command not in {
         "aegis-arena", "aegis-record-attempt", "aegis-search-attempts", "aegis-immune",
+        "aegis-verify-registration",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-verify-registration":
+            from .aegis_registration import verify_registration
+
+            registration = verify_registration(
+                args.plan, args.plan_sha256, args.trust, args.trust_sha256,
+                args.approval, args.approval_sha256,
+                as_of=datetime.fromisoformat(args.as_of),
+            )
+            raw = canonical_json(registration)
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0
         if args.command == "aegis-record-attempt":
             from .aegis_evidence import record_attempt
 
