@@ -28,6 +28,11 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     for field in ("graph-sha256", "as-of"):
         axiom.add_argument("--"+field, required=True)
     axiom.add_argument("--before")
+    court = sub.add_parser("aegis-court")
+    for field in ("input", "out"):
+        court.add_argument("--"+field, type=Path, required=True)
+    for field in ("input-sha256", "as-of"):
+        court.add_argument("--"+field, required=True)
     mirage = sub.add_parser("aegis-mirage")
     mirage.add_argument("--out", type=Path, required=True)
     search = sub.add_parser("aegis-search-attempts")
@@ -39,13 +44,22 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
 def run_aegis(args: argparse.Namespace) -> int | None:
     if args.command not in {
         "aegis-arena", "aegis-record-attempt", "aegis-search-attempts", "aegis-immune",
-        "aegis-verify-registration", "aegis-mirage", "aegis-axiom",
+        "aegis-verify-registration", "aegis-mirage", "aegis-axiom", "aegis-court",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-court":
+            from .aegis_court import load_court
+
+            raw = canonical_json(load_court(
+                args.input, args.input_sha256, as_of=datetime.fromisoformat(args.as_of),
+            ))
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0
         if args.command == "aegis-axiom":
             from .aegis_axiom import diff_reports, load_graph
 
