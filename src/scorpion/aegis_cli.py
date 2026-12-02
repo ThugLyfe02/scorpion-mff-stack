@@ -43,12 +43,20 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     for name in ("aegis-mirage", "aegis-foundry"):
         rehearsal = sub.add_parser(name)
         rehearsal.add_argument("--out", type=Path, required=True)
-    cycle = sub.add_parser("aegis-review-cycle")
-    for field in ("graph", "court", "hydra", "ghost", "omega"):
-        cycle.add_argument("--"+field, type=Path, required=True)
-        cycle.add_argument("--"+field+"-sha256", required=True)
-    cycle.add_argument("--out", type=Path, required=True)
-    cycle.add_argument("--as-of", required=True)
+    for name in ("aegis-review-cycle", "aegis-verify-cycle-custody"):
+        cycle = sub.add_parser(name)
+        for field in ("graph", "court", "hydra", "ghost", "omega"):
+            cycle.add_argument("--"+field, type=Path, required=True)
+            cycle.add_argument("--"+field+"-sha256", required=True)
+        cycle.add_argument("--out", type=Path, required=True)
+        cycle.add_argument("--as-of", required=True)
+        if name == "aegis-verify-cycle-custody":
+            for field in ("trust", "receipt"):
+                cycle.add_argument("--"+field, type=Path, required=True)
+                cycle.add_argument("--"+field+"-sha256", required=True)
+            cycle.add_argument("--expected-parent", required=True)
+            cycle.add_argument("--expected-sequence", type=int, required=True)
+            cycle.add_argument("--verify-at", required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -60,12 +68,33 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-arena", "aegis-record-attempt", "aegis-search-attempts", "aegis-immune",
         "aegis-verify-registration", "aegis-mirage", "aegis-axiom", "aegis-court", "aegis-hydra",
         "aegis-parallax", "aegis-omega", "aegis-foundry", "aegis-ghost", "aegis-review-cycle",
+        "aegis-verify-cycle-custody",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-verify-cycle-custody":
+            from .aegis_custody import verify_cycle_custody
+            from .aegis_cycle import Source
+
+            custody = verify_cycle_custody(
+                graph=Source(args.graph, args.graph_sha256),
+                court=Source(args.court, args.court_sha256),
+                hydra=Source(args.hydra, args.hydra_sha256),
+                ghost=Source(args.ghost, args.ghost_sha256),
+                omega=Source(args.omega, args.omega_sha256),
+                trust=Source(args.trust, args.trust_sha256),
+                receipt=Source(args.receipt, args.receipt_sha256),
+                expected_parent=args.expected_parent, expected_sequence=args.expected_sequence,
+                as_of=datetime.fromisoformat(args.as_of),
+                verify_at=datetime.fromisoformat(args.verify_at),
+            )
+            raw = canonical_json(custody)
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0
         if args.command == "aegis-review-cycle":
             from .aegis_cycle import Source, review_cycle
 
