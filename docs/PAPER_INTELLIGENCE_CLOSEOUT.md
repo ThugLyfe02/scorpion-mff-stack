@@ -1,3 +1,8 @@
+> Follow-up implementation: [Paper assurance and research lab](PAPER_ASSURANCE_LAB.md)
+> extends this PR #17 baseline while preserving its commands and formats. It
+> adds stronger custody, original-source normalization, full account closeout,
+> failure rehearsals and evidence-acquisition planning.
+
 # Paper intelligence closeout — operator protocol
 
 Stacked on PR #16. All commands are paper-only or research/recovery-only.

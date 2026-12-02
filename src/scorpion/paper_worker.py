@@ -19,6 +19,8 @@ from pathlib import Path
 
 from .config import MARKET_TZ
 from .delivery import PaperDeliveryError, PaperDeliveryLedger, PaperDeliveryReport, paper_money
+from .paper_journal_view import TrustedPaperJournalView
+from .paper_trade_updates import AlpacaPaperTradeUpdates, PaperStreamGate, stop_trade_updates
 from .paper_venue import (
     AlpacaEquityPaperVenue,
     VerifiedPrefixReader,
@@ -28,7 +30,6 @@ from .paper_venue import (
     recover_paper_orders,
     sweep_overdue_paper_orders,
 )
-from .paper_venue_hints import VenueHints, run_paper_hints
 from .provenance import stable_hash
 from .session_service import Journal, JournalError, decode_paper_record
 
@@ -37,6 +38,7 @@ _QUEUE_SIZE = 64
 _HEARTBEAT_MAX_SECONDS = 3.0
 _IDLE_RECONCILE_SECONDS = 15.0
 _WORKING_RECONCILE_SECONDS = 8.0
+_STREAM_RECONCILE_MIN_SECONDS = 3.0
 # These denials occur before a dispatch is committed. Unknown errors fault.
 _REFUSALS = frozenset({
     "durable intent too old for dispatch", "entry quote stale at dispatch",
@@ -118,8 +120,12 @@ class SupervisedPaperWorker:
         source: Journal, audit_path: Path, latch_path: Path,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         trip: Callable[[str], object] | None = None,
+        enable_trade_updates: bool = False,
         stream_hints: bool = False,
     ) -> None:
+        if type(enable_trade_updates) is not bool or type(stream_hints) is not bool:
+            raise PaperDeliveryError("invalid paper stream setting")
+        enable_trade_updates = enable_trade_updates or stream_hints
         policy = load_paper_risk_policy(risk_path, authorization.risk_pin)
         self._clock = clock
         self._trip = trip
@@ -134,15 +140,23 @@ class SupervisedPaperWorker:
         self._venue = AlpacaEquityPaperVenue(policy.account_id, clock=clock)
         self._source = source
         self._prefix_reader = VerifiedPrefixReader(source.path)
-        self._hints = VenueHints() if stream_hints else None
-        self._hint_generation = 0
-        self._hint_not_before = 0.0
+        self._journal_view = (
+            TrustedPaperJournalView(source)
+            if isinstance(source, Journal) and source.retain_durable_view else None
+        )
         self._audit_path = audit_path
         self._latch_path = latch_path
         self._authorization = authorization
         self._head = initial.chain_sha256
         self._queue: queue.Queue[Candidate] = queue.Queue(maxsize=_QUEUE_SIZE)
         self._stop = threading.Event()
+        self._stream_gate = PaperStreamGate() if enable_trade_updates else None
+        self._stream = (
+            AlpacaPaperTradeUpdates(policy.account_id, self._stream_gate,
+                                    stop=self._stop, clock=clock)
+            if self._stream_gate is not None else None
+        )
+        self._stream_reconcile_after = 0.0
         self._admission_fault = threading.Event()
         self._last_health: float | None = None
         self._next_reconcile = 0.0
@@ -162,6 +176,7 @@ class SupervisedPaperWorker:
         heartbeat = self._last_health
         return (
             not self._stop.is_set() and not self._admission_fault.is_set()
+            and (self._stream_gate is None or self._stream_gate.state.ready)
             and heartbeat is not None
             and 0 <= time.monotonic() - heartbeat <= _HEARTBEAT_MAX_SECONDS
         )
@@ -222,7 +237,9 @@ class SupervisedPaperWorker:
 
     def _maintain(self) -> None:
         started = time.monotonic_ns()
-        hint = self._hints.snapshot() if self._hints is not None else None
+        stream_token = (
+            self._stream_gate.reconciliation_token() if self._stream_gate is not None else None
+        )
         now = self._clock()
         current = self._ledger.status(expected_head=self._head)
         working = tuple(o for o in current.orders if not (o.observation and o.observation.terminal))
@@ -242,6 +259,13 @@ class SupervisedPaperWorker:
                 snapshot, now=self._clock(), expected_head=self._head,
             )
         self._result(result, kind="worker_reconciliation")
+        if self._stream_gate is not None:
+            self._stream_gate.reconciled(
+                stream_token,
+                clear=not (set(result.blockers) - {"terminal_fill_outside_route_deadline"}),
+                observations=tuple(o.observation for o in result.orders if o.observation),
+            )
+            self._stream_reconcile_after = time.monotonic() + _STREAM_RECONCILE_MIN_SECONDS
         self._record("worker_latency", phase="reconcile", elapsed_ns=time.monotonic_ns()-started)
         working_now = any(not (o.observation and o.observation.terminal) for o in result.orders)
         # Revisit a deadline as soon as possible, but never spin on an ambiguous cancel.
@@ -254,20 +278,40 @@ class SupervisedPaperWorker:
         future = [d for d in deadlines if d > 0]
         if future:
             interval = min(interval, max(0.1, min(future)))
+        if self._stream_gate is not None:
+            state = self._stream_gate.state
+            if state.connected and not state.ready:
+                interval = min(interval, _STREAM_RECONCILE_MIN_SECONDS)
         self._next_reconcile = time.monotonic() + interval
-        if hint is not None:
-            self._hint_generation = hint.generation
-            self._hint_not_before = time.monotonic() + 4.0
-            self._record("worker_stream_hint", **{
-                "generation": hint.generation, "connected": hint.connected,
-                "updates": hint.updates, "disconnects": hint.disconnects,
-            })
+
+    def _drain_stream(self) -> None:
+        if self._stream_gate is None:
+            return
+        for notice in self._stream_gate.drain():
+            self._record(
+                "worker_trade_stream", stream_event=notice.kind, epoch=notice.epoch,
+                revision=notice.revision, source_sha256=notice.source_sha256,
+                client_id=notice.client_id, venue_event=notice.event,
+                received_ts_utc=notice.received_ts_utc,
+                notice_to_audit_ns=time.monotonic_ns() - notice.enqueued_mono_ns,
+            )
+            if notice.kind != "disconnected":
+                self._next_reconcile = min(
+                    self._next_reconcile, max(time.monotonic(), self._stream_reconcile_after),
+                )
+        state = self._stream_gate.state
+        if state.fatal is not None:
+            raise PaperDeliveryError(state.fatal)
 
     def _disposition(self, c: Candidate, state: str, reason: str) -> None:
+        stream = self._stream_gate.state if self._stream_gate is not None else None
         self._record(
             "worker_disposition", intent_seq=c.seq, call_id=c.call, role=c.role,
             disposition=state, reason=reason, source_record_sha256=c.source_sha256,
             elapsed_from_offer_ns=time.monotonic_ns() - c.enqueued_mono_ns,
+            stream_epoch=stream.epoch if stream else None,
+            stream_revision=stream.revision if stream else None,
+            stream_ready=stream.ready if stream else None,
         )
 
     def _process(self, c: Candidate) -> None:
@@ -281,7 +325,13 @@ class SupervisedPaperWorker:
             self._stop.wait(0.01)
         self._record("worker_latency", phase="offer_to_durable_observed", intent_seq=c.seq,
                      elapsed_ns=time.monotonic_ns() - c.enqueued_mono_ns)
-        if not self._gate() or not timedelta(0) <= self._clock() - c.created <= ttl:
+        if not timedelta(0) <= self._clock() - c.created <= ttl:
+            self._disposition(c, "NOT_DISPATCHED", "supervision_or_candidate_deadline")
+            return
+        if self._stream_gate is not None and not self._stream_gate.state.ready:
+            self._disposition(c, "NOT_DISPATCHED", "trade_stream_reconciliation_required")
+            return
+        if not self._gate():
             self._disposition(c, "NOT_DISPATCHED", "supervision_or_candidate_deadline")
             return
 
@@ -336,7 +386,9 @@ class SupervisedPaperWorker:
                 self._ledger, self._venue, journal=self._source.path, seq=c.seq,
                 expected_head=self._head, latch_path=self._latch_path, exit_limit=exit_limit,
                 supervisor_guard=self._gate, clock=self._clock,
-                expected_record_sha256=c.source_sha256, prefix_reader=self._prefix_reader,
+                expected_record_sha256=c.source_sha256,
+                journal_view=self._journal_view,
+                prefix_reader=self._prefix_reader if self._journal_view is None else None,
             )
         except PaperDeliveryError as exc:
             if str(exc) not in _REFUSALS:
@@ -405,22 +457,37 @@ class SupervisedPaperWorker:
         try:
             self._record("worker_start", authorization_sha256=self._authorization.digest,
                          policy_sha256=self._ledger.policy.digest,
-                         training_authorized=False, live_authorized=False)
+                         training_authorized=False, live_authorized=False,
+                         trade_updates_enabled=self._stream is not None,
+                         trusted_journal_view=self._journal_view is not None)
             while not self._stop.is_set():
                 self._source.check()
                 self._audit.check()
-                now = time.monotonic()
-                hint_due = (
-                    self._hints is not None and now >= self._hint_not_before
-                    and self._hints.snapshot().generation != self._hint_generation
-                )
-                if now >= self._next_reconcile or hint_due:
+                self._drain_stream()
+                if time.monotonic() >= self._next_reconcile:
                     self._maintain()
                 try:
                     candidate = self._queue.get(timeout=0.1)
                 except queue.Empty:
                     continue
-                self._process(candidate)
+                try:
+                    self._process(candidate)
+                except Exception as exc:
+                    # Do not fabricate NOT_DISPATCHED after a possibly committed reservation.
+                    # Preserve the popped candidate for crash/uncertainty review; incomplete
+                    # disposition coverage deliberately prevents clean evidence admission.
+                    try:
+                        self._record(
+                            "worker_candidate_fault", intent_seq=candidate.seq,
+                            call_id=candidate.call, role=candidate.role,
+                            source_record_sha256=candidate.source_sha256,
+                            reason=type(exc).__name__, disposition_known=False,
+                        )
+                    except Exception as audit_error:
+                        raise ExceptionGroup(
+                            "paper candidate and uncertainty audit failed", [exc, audit_error],
+                        ) from None
+                    raise
         except Exception as exc:
             errors.append(exc)
             self.stop_admission()
@@ -458,16 +525,13 @@ class SupervisedPaperWorker:
     async def run(self) -> None:
         # Cancelling to_thread alone does not stop a running thread. Close the
         # admission gate first and join the in-flight call before session sealing.
+        stream_task = asyncio.create_task(self._stream.run()) if self._stream is not None else None
         task = asyncio.create_task(asyncio.to_thread(self._loop))
-        hints = self._hints
-        stream = asyncio.create_task(run_paper_hints(hints)) if hints is not None else None
         try:
             await asyncio.shield(task)
         finally:
             self.stop_admission()
             try:
-                await task
+                await stop_trade_updates(stream_task)
             finally:
-                if stream is not None:
-                    stream.cancel()
-                    await asyncio.gather(stream, return_exceptions=True)
+                await task

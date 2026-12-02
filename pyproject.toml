@@ -9,7 +9,7 @@ description = "Deterministic MFF control plane with internally attested cluster 
 requires-python = ">=3.13"
 dependencies = [
   "discord.py>=2.4,<3",
-  "aiohttp>=3.10,<4",
+  "aiohttp>=3.12,<4",
 ]
 
 [project.optional-dependencies]

@@ -157,6 +157,33 @@ def verify_receipt(raw: bytes, *, public_key: bytes, policy: PaperRiskPolicy) ->
     )
 
 
+def _retained_receipts(
+    db: sqlite3.Connection, public: bytes, policy: PaperRiskPolicy,
+) -> bytes | None:
+    """Validate every retained v1 receipt, including history before the newest pin."""
+    prior: CheckpointReceipt | None = None
+    latest: bytes | None = None
+    total = 0
+    for count, (sequence, value) in enumerate(
+        db.execute("SELECT sequence,receipt FROM receipts ORDER BY sequence"), 1,
+    ):
+        if not isinstance(value, bytes) or count > _MAX:
+            raise ValueError("witness retained history encoding or bound")
+        total += len(value)
+        if total > 64*1024*1024:
+            raise ValueError("witness retained history bound")
+        receipt = verify_receipt(value, public_key=public, policy=policy)
+        if (
+            type(sequence) is not int or sequence != receipt.sequence
+            or receipt.previous_receipt_sha256 != (prior.receipt_sha256 if prior else GENESIS)
+            or (prior is not None and (receipt.sequence <= prior.sequence
+                                       or receipt.accepted_at < prior.accepted_at))
+        ):
+            raise ValueError("witness retained receipt lineage conflict")
+        prior, latest = receipt, value
+    return latest
+
+
 def accept_extension(
     *, state_path: Path, raw: bytes, policy: PaperRiskPolicy, private_key: Ed25519PrivateKey,
     expected_previous_receipt: str, now: datetime,
@@ -194,14 +221,11 @@ def accept_extension(
             "CREATE TABLE IF NOT EXISTS receipts ("
             "sequence INTEGER PRIMARY KEY, receipt BLOB NOT NULL)"
         )
-        last = db.execute(
-            "SELECT receipt FROM receipts ORDER BY sequence DESC LIMIT 1"
-        ).fetchone()
-        if last is None:
+        previous_raw = _retained_receipts(db, public, policy)
+        if previous_raw is None:
             if expected_previous_receipt != GENESIS or start != 0 or head != GENESIS:
                 raise ValueError("witness genesis or retained receipt mismatch")
         else:
-            previous_raw = bytes(last[0])
             previous = verify_receipt(previous_raw, public_key=public, policy=policy)
             if (
                 previous.request_sha256 == request_hash

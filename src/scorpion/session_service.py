@@ -233,6 +233,21 @@ def _write_checkpoint(path: Path, payload: dict[str, object]) -> None:
         temporary.unlink(missing_ok=True)
 
 
+@dataclass(frozen=True, slots=True)
+class DurableJournalDelta:
+    """In-process writer capability; never reconstruct this from an external file.
+
+    Chunks become visible only after file fsync and durable checkpoint publication.
+    They authenticate the writer's admitted bytes, not continuous disk surveillance.
+    """
+
+    chunks: tuple[bytes, ...]
+    chunks_total: int
+    records: int
+    bytes: int
+    sha256: str
+
+
 class Journal:
     """Bounded asynchronous writer. Refuse backlog, writer failure and silent restart.
 
@@ -251,14 +266,18 @@ class Journal:
         max_bytes: int = MAX_PAPER_JOURNAL_BYTES,
         max_pending_bytes: int = 8 * 1024 * 1024,
         require_lossless: bool = False,
+        retain_durable_view: bool = False,
     ) -> None:
         if batch <= 0 or max_pending <= 0 or not 0 < max_bytes <= MAX_PAPER_JOURNAL_BYTES:
             raise ValueError("invalid journal batch or capacity")
         if not 0 < max_pending_bytes <= MAX_PAPER_JOURNAL_BYTES:
             raise ValueError("invalid pending byte capacity")
+        if type(retain_durable_view) is not bool:
+            raise ValueError("invalid durable view setting")
         self._max_bytes = max_bytes
         self._max_pending_bytes = max_pending_bytes
         self._require_lossless = require_lossless
+        self._retain_durable_view = retain_durable_view
         self._admitted_bytes = 0
         self._durable_bytes = 0
         self._durable_sequence = 0
@@ -272,6 +291,11 @@ class Journal:
         self._closed = False
         self._failure: str | None = None
         self._completed: dict[str, object] | None = None
+        # Retain exact immutable bytes, bounded by the existing total journal cap.
+        # No consumer may repopulate this capability from mutable on-disk bytes.
+        self._durable_chunks: list[bytes] = []
+        self._durable_sha256 = hashlib.sha256().hexdigest()
+        self._file_identity: tuple[int, int] | None = None
         self._ready = threading.Event()
         self._lock = threading.Lock()
         self._thread = threading.Thread(target=self._run, name="exec-journal", daemon=True)
@@ -290,6 +314,46 @@ class Journal:
     def durable_sequence(self) -> int:
         with self._lock:
             return self._durable_sequence
+
+    @property
+    def retain_durable_view(self) -> bool:
+        return self._retain_durable_view
+
+    def durable_delta(self, consumed_chunks: int) -> DurableJournalDelta:
+        """Return only newly fsync'd immutable chunks from this active writer.
+
+        Path replacement and truncation fail immediately. Same-size modification
+        cannot alter this trusted byte stream; full close verification detects it.
+        Metadata is deliberately not claimed to prove whole-file immutability.
+        """
+        with self._lock:
+            self.check()
+            if not self.retain_durable_view:
+                raise JournalError("journal_durable_view_not_enabled")
+            if self._closed:
+                raise JournalError("journal_closed")
+            if journal_receipt_path(self.path).exists():
+                self._admission_failure = "journal_unexpected_receipt"
+                raise JournalError(self._admission_failure)
+            if type(consumed_chunks) is not int or not 0 <= consumed_chunks <= len(
+                self._durable_chunks
+            ):
+                raise JournalError("journal_delta_cursor")
+            try:
+                current = self.path.stat()
+            except OSError as exc:
+                self._admission_failure = "journal_active_path_missing"
+                raise JournalError(self._admission_failure) from exc
+            if (
+                (current.st_dev, current.st_ino) != self._file_identity
+                or current.st_size < self._durable_bytes
+            ):
+                self._admission_failure = "journal_active_identity_changed"
+                raise JournalError(self._admission_failure)
+            return DurableJournalDelta(
+                tuple(self._durable_chunks[consumed_chunks:]), len(self._durable_chunks),
+                self._durable_sequence, self._durable_bytes, self._durable_sha256,
+            )
 
     def _refuse_admission(self, reason: str) -> NoReturn:
         if self._require_lossless:
@@ -336,6 +400,8 @@ class Journal:
             ):
                 raise FileExistsError("journal sidecar already exists")
             with self.path.open("xb") as handle:
+                current = os.fstat(handle.fileno())
+                self._file_identity = (current.st_dev, current.st_ino)
                 self._ready.set()
                 while True:
                     pending = [self._queue.get()]
@@ -346,6 +412,7 @@ class Journal:
                             break
                     stop = False
                     written: list[int] = []
+                    encoded_batch: list[bytes] = []
                     for record in pending:
                         if record is None:
                             stop = True
@@ -356,6 +423,7 @@ class Journal:
                         if handle.write(encoded) != len(encoded):
                             raise JournalError("journal_short_write")
                         digest.update(encoded)
+                        encoded_batch.append(encoded)
                         count += 1
                         size += len(encoded)
                         written.append(seq)
@@ -370,8 +438,11 @@ class Journal:
                     }
                     _write_checkpoint(self.path, checkpoint)
                     with self._lock:
+                        if encoded_batch and self.retain_durable_view:
+                            self._durable_chunks.append(b"".join(encoded_batch))
                         self._durable_bytes = size
                         self._durable_sequence = count
+                        self._durable_sha256 = str(checkpoint["sha256"])
                     if self._on_durable is not None:
                         durable_ns = time.perf_counter_ns()
                         for seq in written:
@@ -423,6 +494,8 @@ class Journal:
             _fsync_directory(self.path.parent)
         except OSError as exc:
             raise JournalError("journal_receipt_write_failed") from exc
+        with self._lock:
+            self._durable_chunks.clear()
 
 
 # ------------------------------------------------------------------------------ latch mirror

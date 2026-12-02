@@ -37,6 +37,7 @@ from .execution_meta_labels import (
     _text,
     _unique_json,
 )
+from .paper_artifact_io import publish_private_artifact
 from .paper_venue import ORIGIN, Transport, _json, _order, _send, _time, _uuid, load_paper_risk_policy
 from .paper_worker import load_worker_authorization
 from .paper_worker_calibration import _coverage
@@ -45,7 +46,6 @@ from .session_calendar import session_hours
 from .session_service import (
     MAX_PAPER_JOURNAL_BYTES,
     MAX_PAPER_RECORD_BYTES,
-    _fsync_directory,
     read_verified_paper_records,
 )
 
@@ -247,16 +247,7 @@ def _read_pass(get: _Get, account: str, day: date, through: datetime) -> VenuePa
 
 
 def _private_write(path: Path, raw: bytes) -> None:
-    if not raw or len(raw) > _MAX_ARCHIVE:
-        raise ValueError("collector artifact byte bound")
-    # Exclusive creation; never overwrite an earlier source or follow a symlink.
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "wb") as handle:
-        if handle.write(raw) != len(raw):
-            raise OSError("collector short write")
-        handle.flush()
-        os.fsync(handle.fileno())
-    _fsync_directory(path.parent)
+    publish_private_artifact(path, raw, limit=_MAX_ARCHIVE)
 
 
 def _blockers(view: VenuePass) -> tuple[str, ...]:
@@ -450,11 +441,11 @@ class OutcomeDraftReceipt:
     authorizes_orders: bool = False
 
 
-def prepare_outcome_draft(
+def outcome_draft_material(
     *, journal: Path, audit_path: Path, worker_config: Path, worker_pin: str,
     risk_path: Path, ledger_path: Path, ledger_head: str, trust_path: Path,
-    trust_pin: str, source: Path, source_pin: str, output: Path,
-) -> OutcomeDraftReceipt:
+    trust_pin: str, source: Path, source_pin: str,
+) -> tuple[bytes, OutcomeDraftReceipt]:
     """Cross-check actual fill activities against a sealed worker campaign.
 
     Output uses the existing outcome schema with reviewed_ts_utc=null. It
@@ -565,12 +556,26 @@ def prepare_outcome_draft(
         "complete_order_export": True, "observed_through_ts_utc": capture.started_at,
         "collected_ts_utc": capture.completed_at, "reviewed_ts_utc": None, "orders": entries,
     }).encode()
-    _private_write(output, raw)
-    return OutcomeDraftReceipt(
+    return raw, OutcomeDraftReceipt(
         source_pin, evidence.journal_sha256, str(audit_receipt["sha256"]), ledger_head,
         hashlib.sha256(raw).hexdigest(), len(candidates), len(entries), exits,
         len(view.fills), len(features)-len(entries),
     )
+
+
+def prepare_outcome_draft(
+    *, journal: Path, audit_path: Path, worker_config: Path, worker_pin: str,
+    risk_path: Path, ledger_path: Path, ledger_head: str, trust_path: Path,
+    trust_pin: str, source: Path, source_pin: str, output: Path,
+) -> OutcomeDraftReceipt:
+    raw, receipt = outcome_draft_material(
+        journal=journal, audit_path=audit_path, worker_config=worker_config,
+        worker_pin=worker_pin, risk_path=risk_path, ledger_path=ledger_path,
+        ledger_head=ledger_head, trust_path=trust_path, trust_pin=trust_pin,
+        source=source, source_pin=source_pin,
+    )
+    _private_write(output, raw)
+    return receipt
 
 
 def verify_reviewed_outcomes(
