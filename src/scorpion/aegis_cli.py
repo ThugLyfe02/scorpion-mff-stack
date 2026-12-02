@@ -34,11 +34,12 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
             court.add_argument("--"+field, type=Path, required=True)
         for field in ("input-sha256", "as-of"):
             court.add_argument("--"+field, required=True)
-    omega = sub.add_parser("aegis-omega")
-    for field in ("input", "graph", "out"):
-        omega.add_argument("--"+field, type=Path, required=True)
-    for field in ("input-sha256", "graph-sha256", "as-of"):
-        omega.add_argument("--"+field, required=True)
+    for name in ("aegis-omega", "aegis-ghost"):
+        omega = sub.add_parser(name)
+        for field in ("input", "graph", "out"):
+            omega.add_argument("--"+field, type=Path, required=True)
+        for field in ("input-sha256", "graph-sha256", "as-of"):
+            omega.add_argument("--"+field, required=True)
     for name in ("aegis-mirage", "aegis-foundry"):
         rehearsal = sub.add_parser(name)
         rehearsal.add_argument("--out", type=Path, required=True)
@@ -52,13 +53,23 @@ def run_aegis(args: argparse.Namespace) -> int | None:
     if args.command not in {
         "aegis-arena", "aegis-record-attempt", "aegis-search-attempts", "aegis-immune",
         "aegis-verify-registration", "aegis-mirage", "aegis-axiom", "aegis-court", "aegis-hydra",
-        "aegis-parallax", "aegis-omega", "aegis-foundry",
+        "aegis-parallax", "aegis-omega", "aegis-foundry", "aegis-ghost",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-ghost":
+            from .aegis_ghost import assess_continuity
+
+            raw = canonical_json(assess_continuity(
+                args.input, args.input_sha256, args.graph, args.graph_sha256,
+                as_of=datetime.fromisoformat(args.as_of),
+            ))
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0
         if args.command == "aegis-foundry":
             from .aegis_foundry import run_foundry
 
