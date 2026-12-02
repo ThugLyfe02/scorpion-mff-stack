@@ -590,6 +590,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     round_trip.add_argument("--round-trip-artifact", type=Path, required=True)
     round_trip.add_argument("--round-trip-collector-signature", type=Path, required=True)
     round_trip.add_argument("--round-trip-reviewer-signature", type=Path, required=True)
+    closeout = sub.add_parser("paper-research-closeout")
+    for name in ("plan", "cohort", "inputs", "trust", "cost-policy", "quote-inputs"):
+        closeout.add_argument("--" + name, type=Path, required=True)
+    closeout.add_argument("--plan-sha256", required=True)
+    closeout.add_argument("--as-of", required=True)
     adaptive = sub.add_parser("paper-adaptive-research")
     adaptive.add_argument("--plan", type=Path, required=True)
     adaptive.add_argument("--plan-sha256", required=True)
@@ -732,6 +737,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sqlite3.Error) as exc:
             _print({"ok": False, "reason": type(exc).__name__})
             return 1
+    if args.command == "paper-research-closeout":
+        from dataclasses import asdict
+
+        from .paper_research_closeout import evaluate_closeout
+        from .session_calendar import CalendarNotCovered
+        from .session_service import JournalError
+
+        try:
+            closeout_report = evaluate_closeout(
+                plan_path=args.plan, plan_pin=args.plan_sha256, cohort_path=args.cohort,
+                inputs_path=args.inputs, trust_path=args.trust, cost_policy_path=args.cost_policy,
+                quote_inputs=args.quote_inputs, as_of=datetime.fromisoformat(args.as_of),
+            )
+            _print(asdict(closeout_report))
+            return 0 if closeout_report.evaluated_fill_targets else 1
+        except (OSError, ValueError, ImportError, JournalError, CalendarNotCovered, KeyError) as exc:
+            _print({"ok": False, "reason": type(exc).__name__, "authority": "RESEARCH_ONLY"})
+            return 1
     if args.command == "paper-adaptive-research":
         from dataclasses import asdict
 
@@ -825,8 +848,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                         admission, output=args.out, outcome_draft=args.outcome_draft,
                         outcome_draft_pin=args.outcome_draft_sha256,
                         opening_source=args.opening_source, opening_pin=args.opening_source_sha256,
-                        activity_source=args.activity_source, activity_pin=args.activity_source_sha256,
-                        fee_source=args.fee_source, audit=args.audit, worker_config=args.worker_config,
+                        activity_source=args.activity_source,
+                        activity_pin=args.activity_source_sha256,
+                        fee_source=args.fee_source, audit=args.audit,
+                        worker_config=args.worker_config,
                         worker_pin=args.worker_sha256, risk_path=args.risk_policy,
                         ledger_path=args.ledger, ledger_head=args.ledger_head,
                     )

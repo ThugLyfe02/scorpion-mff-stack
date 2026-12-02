@@ -12,7 +12,13 @@ from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from pathlib import Path
 
 from .delivery import PaperDeliveryLedger, paper_money
-from .execution_meta_labels import PaperOutcomeAdmission, _bounded_bytes, _fields, _stamp, _unique_json
+from .execution_meta_labels import (
+    PaperOutcomeAdmission,
+    _bounded_bytes,
+    _fields,
+    _stamp,
+    _unique_json,
+)
 from .paper_evidence_collector import (
     _private_write,
     prepare_outcome_draft,

@@ -92,3 +92,45 @@ def test_strict_csv_normalization_preserves_receipt_time_and_explicit_zero():
     with pytest.raises(ValueError):
         normalize_quote_csv(quotes+b"q3,XYZ,2026-11-24T14:59:00Z,"
                             b"2026-11-24T15:00:03Z,QUOTE,10,11\n")
+
+
+def test_paired_delay_decay_uses_same_complete_routes_and_equal_days():
+    from datetime import date
+
+    from scorpion.paper_research_closeout import Opportunity, paired_decay
+
+    a, b = date(2026, 11, 24), date(2026, 11, 25)
+    rows = (
+        Opportunity(a, "a", (20.0, 8.0, 3.0), False),
+        Opportunity(a, "b", (30.0, 10.0, 5.0), True),
+        Opportunity(b, "c", (15.0, 5.0, 1.0), True),
+        Opportunity(b, "d", (1000.0, None, 1000.0), False),
+    )
+    count, days, values, crossing = paired_decay(rows, (0, 30, 60))
+    assert (count, days, values, crossing) == (3, 2, (20, 7, 2.5), 30)
+
+
+def test_fill_forecast_embargo_and_missing_target_preserved():
+    from datetime import UTC, date, datetime
+
+    from scorpion.paper_research_closeout import FillSample, walk_forward_fill
+
+    days = [date(2026, 11, i) for i in (9, 10, 12, 13, 16, 17, 20, 23)]
+    samples = tuple(FillSample(
+        day, str(i), "INITIAL", "TIGHT",
+        datetime(day.year, day.month, day.day, 21, tzinfo=UTC), True,
+    ) for i, day in enumerate(days[:5]))
+    samples += (
+        FillSample(days[5], "late", "INITIAL", "TIGHT",
+                   datetime(2026, 11, 23, 21, tzinfo=UTC), False),
+        FillSample(days[6], "unknown", "INITIAL", "TIGHT", None, None),
+        FillSample(days[7], "test", "INITIAL", "TIGHT", None, None),
+    )
+    forecasts = walk_forward_fill(samples, minimum_prior_sessions=5)
+    last = forecasts[-1]
+    assert last.prior_sessions == 5 and last.group_sessions == 5
+    assert last.baseline_probability == pytest.approx(6/7)
+    assert last.challenger_probability == pytest.approx((5*6/7+5)/10)
+    assert last.observed_target is None
+    with pytest.raises(ValueError, match="duplicate"):
+        walk_forward_fill(samples+samples[:1], minimum_prior_sessions=5)
