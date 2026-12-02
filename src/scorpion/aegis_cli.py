@@ -43,13 +43,16 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     for name in ("aegis-mirage", "aegis-foundry"):
         rehearsal = sub.add_parser(name)
         rehearsal.add_argument("--out", type=Path, required=True)
-    for name in ("aegis-review-cycle", "aegis-verify-cycle-custody"):
+    for name in ("aegis-review-cycle", "aegis-verify-cycle-custody", "aegis-firewall"):
         cycle = sub.add_parser(name)
         for field in ("graph", "court", "hydra", "ghost", "omega"):
             cycle.add_argument("--"+field, type=Path, required=True)
             cycle.add_argument("--"+field+"-sha256", required=True)
         cycle.add_argument("--out", type=Path, required=True)
         cycle.add_argument("--as-of", required=True)
+        if name == "aegis-firewall":
+            cycle.add_argument("--policy", type=Path, required=True)
+            cycle.add_argument("--policy-sha256", required=True)
         if name == "aegis-verify-cycle-custody":
             for field in ("trust", "receipt"):
                 cycle.add_argument("--"+field, type=Path, required=True)
@@ -74,13 +77,30 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-arena", "aegis-record-attempt", "aegis-search-attempts", "aegis-immune",
         "aegis-verify-registration", "aegis-mirage", "aegis-axiom", "aegis-court", "aegis-hydra",
         "aegis-parallax", "aegis-omega", "aegis-foundry", "aegis-ghost", "aegis-review-cycle",
-        "aegis-verify-cycle-custody", "aegis-darwin",
+        "aegis-verify-cycle-custody", "aegis-darwin", "aegis-firewall",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-firewall":
+            from .aegis_cycle import Source
+            from .aegis_firewall import review_firewall
+
+            firewall = review_firewall(
+                policy=args.policy, policy_pin=args.policy_sha256,
+                graph=Source(args.graph, args.graph_sha256),
+                court=Source(args.court, args.court_sha256),
+                hydra=Source(args.hydra, args.hydra_sha256),
+                ghost=Source(args.ghost, args.ghost_sha256),
+                omega=Source(args.omega, args.omega_sha256),
+                as_of=datetime.fromisoformat(args.as_of),
+            )
+            raw = canonical_json(firewall)
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 1
         if args.command == "aegis-darwin":
             from .aegis_darwin import assess_agents
 

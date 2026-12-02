@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from scorpion.aegis_custody import DOMAIN, GENESIS, verify_cycle_custody
 from scorpion.aegis_cycle import Source, review_cycle
 from scorpion.aegis_darwin import assess_agents
+from scorpion.aegis_firewall import review_firewall
 from scorpion.aegis_hydra import Answer, answer_commitment
 from scorpion.provenance import canonical_json
 
@@ -100,3 +101,17 @@ def test_review_cycle_rebuilds_inputs_and_withholds_on_validator_failure(tmp_pat
     assert len(accountability.plans) == 4
     assert all(p.disposition == "IMPROVEMENT_REVIEW" for p in accountability.plans)
     assert not accountability.authorizes_training and not accountability.authorizes_promotion
+
+    policy = put("firewall", {
+        "schema": "scorpion.intelligence-firewall.v1", "authority": "RESEARCH_ONLY",
+        "candidate": "candidate", "validator_revision": "3"*64,
+        "minimum_paired_gain": 0, "maximum_confident_error_fraction": 0.1,
+        "minimum_cases": 1, "maximum_research_units": 5,
+    })
+    firewall = review_firewall(policy=policy.path, policy_pin=policy.sha256, **inputs)
+    dimensions = {v.name: v.status for v in firewall.dimensions}
+    assert firewall.status == "REJECTED"
+    assert dimensions["VALIDATOR"] == "FAIL"
+    assert dimensions["PREDICTION"] == "UNESTABLISHED"
+    assert dimensions["ECONOMIC_RELEVANCE"] == "UNESTABLISHED"
+    assert not firewall.authorizes_promotion and not firewall.authorizes_orders
