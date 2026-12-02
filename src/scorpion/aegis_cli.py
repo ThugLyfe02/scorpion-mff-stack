@@ -85,6 +85,11 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         ablation.add_argument("--input", type=Path, required=True)
         ablation.add_argument("--input-sha256", required=True)
         ablation.add_argument("--out", type=Path, required=True)
+    factorial = sub.add_parser("aegis-factorial")
+    for field in ("plan", "observations"):
+        factorial.add_argument("--"+field, type=Path, required=True)
+        factorial.add_argument("--"+field+"-sha256", required=True)
+    factorial.add_argument("--out", type=Path, required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -98,13 +103,22 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-parallax", "aegis-omega", "aegis-foundry", "aegis-ghost", "aegis-review-cycle",
         "aegis-verify-cycle-custody", "aegis-darwin", "aegis-firewall", "aegis-singularity",
         "aegis-compression-lab", "aegis-compression-atlas", "aegis-ablation-plan",
-        "aegis-resource-frontier", "aegis-dispatch-lab",
+        "aegis-resource-frontier", "aegis-dispatch-lab", "aegis-factorial",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-factorial":
+            from .aegis_factorial import evaluate_factorial
+
+            raw = canonical_json(evaluate_factorial(
+                args.plan, args.plan_sha256, args.observations, args.observations_sha256,
+            ))
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0
         if args.command == "aegis-dispatch-lab":
             from .aegis_dispatch_lab import run_dispatch_lab
 
