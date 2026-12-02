@@ -22,6 +22,12 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         register.add_argument("--"+field, type=Path, required=True)
     for field in ("plan-sha256", "trust-sha256", "approval-sha256", "as-of"):
         register.add_argument("--"+field, required=True)
+    axiom = sub.add_parser("aegis-axiom")
+    for field in ("graph", "out"):
+        axiom.add_argument("--"+field, type=Path, required=True)
+    for field in ("graph-sha256", "as-of"):
+        axiom.add_argument("--"+field, required=True)
+    axiom.add_argument("--before")
     mirage = sub.add_parser("aegis-mirage")
     mirage.add_argument("--out", type=Path, required=True)
     search = sub.add_parser("aegis-search-attempts")
@@ -33,13 +39,27 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
 def run_aegis(args: argparse.Namespace) -> int | None:
     if args.command not in {
         "aegis-arena", "aegis-record-attempt", "aegis-search-attempts", "aegis-immune",
-        "aegis-verify-registration", "aegis-mirage",
+        "aegis-verify-registration", "aegis-mirage", "aegis-axiom",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-axiom":
+            from .aegis_axiom import diff_reports, load_graph
+
+            current = load_graph(args.graph, args.graph_sha256,
+                                 as_of=datetime.fromisoformat(args.as_of))
+            diff = ()
+            if args.before:
+                previous = load_graph(args.graph, args.graph_sha256,
+                                      as_of=datetime.fromisoformat(args.before))
+                diff = diff_reports(previous, current)
+            raw = canonical_json({"report": current, "diff": diff})
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0
         if args.command == "aegis-mirage":
             from .aegis_mirage import run_mirage
 
