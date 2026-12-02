@@ -55,9 +55,8 @@ def run_foundry() -> FoundryReport:
             "partial_fill", partial, stable_hash(partial), stable_hash(partial), partial.updated,
         ))
         token = gate.reconciliation_token()
-        if prior_ready:
-            if not gate.reconciled(token, clear=True, observations=(partial,)):
-                raise ValueError("foundry clean setup failed")
+        if prior_ready and not gate.reconciled(token, clear=True, observations=(partial,)):
+            raise ValueError("foundry clean setup failed")
         if race:
             later = replace(partial, filled=4, updated=now+timedelta(seconds=2))
             gate.accept(PaperTradeUpdate(
