@@ -102,14 +102,14 @@ class CaptureReceipt:
     certifies_outcomes: bool = False
 
 
-def _session_scope(day: date, through: datetime) -> None:
+def _session_scope(day: date, through: datetime, *, opening: bool = False) -> None:
     hours = session_hours(day)
     if (
         through.tzinfo is None or through.utcoffset() is None
         or through.astimezone(MARKET_TZ).date() != day
-        or hours is None or through < hours[1]
+        or hours is None or (through >= hours[0] if opening else through < hours[1])
     ):
-        raise ValueError("collector requires post-close same-session window")
+        raise ValueError("collector requires pinned same-session phase")
 
 
 def _query(path: str, values: dict[str, str | int]) -> str:
@@ -270,6 +270,7 @@ def _blockers(view: VenuePass) -> tuple[str, ...]:
 def collect_venue_artifact(
     *, account_id: str, session_date: date, output: Path,
     transport: Transport = _send, clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+    opening: bool = False,
 ) -> CaptureReceipt:
     """Bounded GET-only capture with exact response bytes, two agreeing normalized reads.
 
@@ -278,7 +279,7 @@ def collect_venue_artifact(
     """
     account = _uuid(account_id)
     started = clock()
-    _session_scope(session_date, started)
+    _session_scope(session_date, started, opening=opening)
     started = started.astimezone(UTC)
     if output.exists():
         raise ValueError("collector output already exists")
@@ -318,10 +319,15 @@ def collect_venue_artifact(
         ) or time.monotonic() - mono > _MAX_COLLECTION_SECONDS
     ):
         raise ValueError("collector inconsistent double read or time bound")
-    _session_scope(session_date, completed)
+    _session_scope(session_date, completed, opening=opening)
     completed = completed.astimezone(UTC)
+    if opening and (first.orders or first.positions or first.fills or first.blocked):
+        raise ValueError("opening capture requires exclusive flat account")
+    schema = (
+        "scorpion.alpaca-paper-opening-source.v1" if opening else "scorpion.alpaca-paper-source.v1"
+    )
     raw = canonical_json({
-        "schema": "scorpion.alpaca-paper-source.v1", "authority": "PAPER_READ_ONLY",
+        "schema": schema, "authority": "PAPER_READ_ONLY",
         "account_id": account, "session_date": session_date, "started_at": started,
         "completed_at": completed, "responses": events,
     }).encode()
@@ -333,7 +339,7 @@ def collect_venue_artifact(
 
 
 def replay_venue_artifact(
-    path: Path, pin: str, *, account: str, day: date,
+    path: Path, pin: str, *, account: str, day: date, opening: bool = False,
 ) -> tuple[CaptureReceipt, VenuePass]:
     """Replay the exact expected request sequence offline, without credentials."""
     raw = _bounded_bytes(path, _MAX_ARCHIVE)
@@ -344,15 +350,18 @@ def replay_venue_artifact(
         "schema", "authority", "account_id", "session_date", "started_at",
         "completed_at", "responses",
     })
+    schema = (
+        "scorpion.alpaca-paper-opening-source.v1" if opening else "scorpion.alpaca-paper-source.v1"
+    )
     if (
-        data["schema"] != "scorpion.alpaca-paper-source.v1"
+        data["schema"] != schema
         or data["authority"] != "PAPER_READ_ONLY"
         or data["account_id"] != account or data["session_date"] != day.isoformat()
     ):
         raise ValueError("collector artifact identity mismatch")
     started, completed = _time(data["started_at"]), _time(data["completed_at"])
-    _session_scope(day, started)
-    _session_scope(day, completed)
+    _session_scope(day, started, opening=opening)
+    _session_scope(day, completed, opening=opening)
     if not started <= completed <= started + timedelta(seconds=_MAX_COLLECTION_SECONDS):
         raise ValueError("collector artifact timing")
     rows = data["responses"]
@@ -384,6 +393,8 @@ def replay_venue_artifact(
     second = _read_pass(get, account, day, started)
     if first != second or cursor != len(rows):
         raise ValueError("collector artifact inconsistent or extra responses")
+    if opening and (first.orders or first.positions or first.fills or first.blocked):
+        raise ValueError("opening capture requires exclusive flat account")
     return CaptureReceipt(
         pin, account, day, started, completed,
         len(first.orders), len(first.fills), cursor, _blockers(first),

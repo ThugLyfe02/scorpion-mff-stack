@@ -192,6 +192,7 @@ def live_prefix(path: Path) -> int:
     journal.submit({
         "kind": "session_start", "mode": "PAPER", "session_date": str(DAY),
         "rules_sha256": RULES.sha256, "signal_ingress_enabled": True, "latch_armed": True,
+        "market_capture_enabled": True, "market_dataset": "XNAS.ITCH", "market_schema": "mbp-1",
         "ts_utc": OPEN.isoformat(),
     })
     journal.submit({
@@ -832,6 +833,60 @@ def test_collector_unsigned_draft_then_independent_signed_admission(
     assert result.labels[0].observed_fill_target == 0
     assert not result.authorizes_training
 
+    # Compile complete account cash evidence from a separate opening capture.
+    from scorpion.paper_round_trip_draft import prepare_round_trip, verify_round_trip
+
+    opening_path = tmp_path / "opening.json"
+    opening = collect_venue_artifact(
+        account_id=ACCOUNT, session_date=DAY, output=opening_path, opening=True,
+        transport=_capture_transport({"orders": [], "positions": [], "cash": "1000"}, []),
+        clock=lambda: OPEN-timedelta(minutes=5),
+    )
+    all_fees = tmp_path / "all-fees.csv"
+    all_fees.write_text("venue_order_id,fees_usd,rebates_usd\n" + VENUE + ",0,0\n")
+    activity = tmp_path / "activity.json"
+    activity.write_text(json.dumps({
+        "schema": "scorpion.paper-account-activity.v1", "authority": "RESEARCH_ONLY",
+        "account_ref": ACCOUNT, "session_date": DAY.isoformat(),
+        "opening_source_sha256": opening.source_artifact_sha256,
+        "closing_source_sha256": receipt.source_artifact_sha256,
+        "fee_source_sha256": hashlib.sha256(all_fees.read_bytes()).hexdigest(),
+        "observed_through_ts_utc": collected.isoformat(), "collected_ts_utc": reviewed.isoformat(),
+        "complete_account_activity": True, "no_nontrade_cash_movements": True,
+    }))
+    round_input = dict(
+        outcome_draft=draft, outcome_draft_pin=draft_pin, opening_source=opening_path,
+        opening_pin=opening.source_artifact_sha256, activity_source=activity,
+        activity_pin=hashlib.sha256(activity.read_bytes()).hexdigest(), fee_source=all_fees,
+        audit=audit_path, worker_config=tmp_path / "worker.json", worker_pin=auth.digest,
+        risk_path=tmp_path / "risk.json", ledger_path=obj.path, ledger_head=report.chain_sha256,
+    )
+    signed_entry = admission(signed, signed.read_bytes())
+    round_path = tmp_path / "round-draft.json"
+    round_receipt = prepare_round_trip(signed_entry, **round_input, output=round_path)
+    assert round_receipt.reconstructed_cash_usd == Decimal("1000")
+    assert round_receipt.all_order_fee_rows == 1 and round_receipt.exits == 0
+    round_payload = json.loads(round_path.read_bytes())
+    assert round_payload["reviewed_ts_utc"] is None
+    round_payload["reviewed_ts_utc"] = reviewed.isoformat()
+    round_final = tmp_path / "round-final.json"
+    round_raw = json.dumps(round_payload).encode()
+    round_final.write_bytes(round_raw)
+    round_report = verify_round_trip(
+        signed_entry, **round_input, draft=round_path, draft_pin=round_receipt.draft_sha256,
+        reviewed=round_final,
+        collector_signature=collector.sign(b"scorpion.paper-round-trip.v1:collector\x00"+round_raw)
+        .hex(),
+        reviewer_signature=reviewer.sign(b"scorpion.paper-round-trip.v1:reviewer\x00"+round_raw)
+        .hex(),
+    )
+    assert round_report.cash_difference_usd == 0
+    assert round_report.blockers == ("no_observed_filled_entry_routes",)
+    assert not round_report.authorizes_training
+    all_fees.write_text("venue_order_id,fees_usd,rebates_usd\n" + VENUE + ",1,0\n")
+    with pytest.raises(ValueError, match="pin or size"):
+        prepare_round_trip(signed_entry, **round_input, output=tmp_path / "bad-round.json")
+
     # Even two valid signatures cannot alter the frozen normalization.
     data["orders"][0]["state"] = "REJECTED"
     changed = tmp_path / "changed-review.json"
@@ -936,3 +991,71 @@ def test_recovery_external_absence_is_not_nonexecution(tmp_path, ledger, monkeyp
     assert "unresolved_order_state" in result.blockers
     assert result.buy_commitment_usd == Decimal("60")
     assert obj.status(expected_head=sent.chain_sha256).orders[0].observation is None
+
+
+def test_external_checkpoint_witness_fork_retry_and_signature(tmp_path, ledger):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from scorpion.paper_checkpoint_witness import (
+        GENESIS,
+        accept_extension,
+        verify_receipt,
+    )
+    from scorpion.provenance import canonical_json
+
+    obj, head = ledger
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes_raw()
+    store = tmp_path / "witness.db"
+
+    def accept(raw, previous):
+        return accept_extension(
+            state_path=store, raw=raw, policy=POLICY, private_key=key,
+            expected_previous_receipt=previous, now=NOW,
+        )
+
+    first = canonical_json(obj.checkpoint_extension(
+        anchor_sequence=0, anchor_head=GENESIS,
+    )).encode()
+    first_raw = accept(first, GENESIS)
+    receipt = verify_receipt(first_raw, public_key=public, policy=POLICY)
+    assert receipt.sequence == 1 and receipt.head == head
+    assert not receipt.resume_authorized and not receipt.independent_custody_verified
+    assert first_raw == accept(first, GENESIS)
+    reserved = obj.reserve_dispatch(request(), snapshot(), now=NOW, expected_head=head)
+    extension = canonical_json(obj.checkpoint_extension(
+        anchor_sequence=1, anchor_head=head,
+    )).encode()
+    final_raw = accept(extension, receipt.receipt_sha256)
+    final = verify_receipt(final_raw, public_key=public, policy=POLICY)
+    assert final.head == reserved.chain_sha256 and final.sequence == 2
+    assert final_raw == accept(extension, receipt.receipt_sha256)
+    with pytest.raises(ValueError, match="stale pin"):
+        accept(first, GENESIS)
+    mutated = json.loads(extension)
+    mutated["events"][0]["payload_json"] = "{}"
+    with pytest.raises(ValueError, match="digest mismatch"):
+        accept(canonical_json(mutated).encode(), final.receipt_sha256)
+    with pytest.raises(ValueError, match="signature invalid"):
+        verify_receipt(final_raw, public_key=Ed25519PrivateKey.generate().public_key()
+                       .public_bytes_raw(), policy=POLICY)
+    assert obj.status(expected_head=final.head).events == 2
+
+
+def test_worker_shutdown_does_not_skip_cancellation_on_audit_fault(
+    tmp_path, ledger, adapter, monkeypatch,
+):
+    worker, remote, source, seq, _ = _worker_fixture(tmp_path, ledger, adapter, monkeypatch)
+    obj, head = ledger
+    _, venue = adapter
+    report = dispatch_paper_intent(
+        obj, venue, journal=source.path, seq=seq, expected_head=head,
+        latch_path=tmp_path / "synthetic", clock=lambda: NOW,
+    )
+    worker._head = report.chain_sha256
+    worker._audit.close()
+    with pytest.raises(ExceptionGroup, match="paper shutdown incomplete"):
+        worker._shutdown()
+    assert remote["posts"] == 1
+    assert remote["deletes"] == 1
+    assert obj.status(expected_head=worker._head).orders[0].state == "CANCEL_UNCERTAIN"

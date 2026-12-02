@@ -21,12 +21,14 @@ from .config import MARKET_TZ
 from .delivery import PaperDeliveryError, PaperDeliveryLedger, PaperDeliveryReport, paper_money
 from .paper_venue import (
     AlpacaEquityPaperVenue,
+    VerifiedPrefixReader,
     cancel_paper_order,
     dispatch_paper_intent,
     load_paper_risk_policy,
     recover_paper_orders,
     sweep_overdue_paper_orders,
 )
+from .paper_venue_hints import VenueHints, run_paper_hints
 from .provenance import stable_hash
 from .session_service import Journal, JournalError, decode_paper_record
 
@@ -116,6 +118,7 @@ class SupervisedPaperWorker:
         source: Journal, audit_path: Path, latch_path: Path,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         trip: Callable[[str], object] | None = None,
+        stream_hints: bool = False,
     ) -> None:
         policy = load_paper_risk_policy(risk_path, authorization.risk_pin)
         self._clock = clock
@@ -130,6 +133,10 @@ class SupervisedPaperWorker:
             raise PaperDeliveryError("operator exit limits must cover exact paper roster")
         self._venue = AlpacaEquityPaperVenue(policy.account_id, clock=clock)
         self._source = source
+        self._prefix_reader = VerifiedPrefixReader(source.path)
+        self._hints = VenueHints() if stream_hints else None
+        self._hint_generation = 0
+        self._hint_not_before = 0.0
         self._audit_path = audit_path
         self._latch_path = latch_path
         self._authorization = authorization
@@ -215,6 +222,7 @@ class SupervisedPaperWorker:
 
     def _maintain(self) -> None:
         started = time.monotonic_ns()
+        hint = self._hints.snapshot() if self._hints is not None else None
         now = self._clock()
         current = self._ledger.status(expected_head=self._head)
         working = tuple(o for o in current.orders if not (o.observation and o.observation.terminal))
@@ -247,6 +255,13 @@ class SupervisedPaperWorker:
         if future:
             interval = min(interval, max(0.1, min(future)))
         self._next_reconcile = time.monotonic() + interval
+        if hint is not None:
+            self._hint_generation = hint.generation
+            self._hint_not_before = time.monotonic() + 4.0
+            self._record("worker_stream_hint", **{
+                "generation": hint.generation, "connected": hint.connected,
+                "updates": hint.updates, "disconnects": hint.disconnects,
+            })
 
     def _disposition(self, c: Candidate, state: str, reason: str) -> None:
         self._record(
@@ -321,7 +336,7 @@ class SupervisedPaperWorker:
                 self._ledger, self._venue, journal=self._source.path, seq=c.seq,
                 expected_head=self._head, latch_path=self._latch_path, exit_limit=exit_limit,
                 supervisor_guard=self._gate, clock=self._clock,
-                expected_record_sha256=c.source_sha256,
+                expected_record_sha256=c.source_sha256, prefix_reader=self._prefix_reader,
             )
         except PaperDeliveryError as exc:
             if str(exc) not in _REFUSALS:
@@ -345,30 +360,48 @@ class SupervisedPaperWorker:
         self._next_reconcile = 0.0
 
     def _shutdown(self) -> None:
-        # No new orders, including no speculative market liquidation. Only exact
-        # observed working identities may receive one durably claimed cancellation.
-        result = recover_paper_orders(
-            self._ledger, self._venue, expected_head=self._head, clock=self._clock,
-        )
-        self._result(result, kind="worker_shutdown_reconcile")
-        for order in result.orders:
-            if order.observation and not order.observation.terminal and not order.cancel_requested:
-                result = cancel_paper_order(
-                    self._ledger, self._venue, client_id=order.client_id,
-                    expected_head=self._head, clock=self._clock,
-                )
-                self._result(result, kind="worker_shutdown_cancel")
-        result = recover_paper_orders(
-            self._ledger, self._venue, expected_head=self._head, clock=self._clock,
-        )
-        self._result(result, kind="worker_shutdown_final")
-        if result.blockers or result.expected_positions or any(
-            not (o.observation and o.observation.terminal) for o in result.orders
-        ):
-            raise PaperDeliveryError("worker shutdown not independently flat and reconciled")
+        # Audit failure must not prevent attempts to cancel already-known
+        # working orders. CAS or venue failures still stop recovery rather
+        # than adopting an unknown ledger head or retrying a side effect.
+        errors: list[Exception] = []
+
+        def record(report: PaperDeliveryReport, kind: str) -> None:
+            try:
+                self._result(report, kind=kind)
+            except Exception as exc:
+                errors.append(exc)
+
+        try:
+            result = recover_paper_orders(
+                self._ledger, self._venue, expected_head=self._head, clock=self._clock,
+            )
+            record(result, "worker_shutdown_reconcile")
+            for order in result.orders:
+                if (
+                    order.observation and not order.observation.terminal
+                    and not order.cancel_requested
+                ):
+                    result = cancel_paper_order(
+                        self._ledger, self._venue, client_id=order.client_id,
+                        expected_head=self._head, clock=self._clock,
+                    )
+                    record(result, "worker_shutdown_cancel")
+            result = recover_paper_orders(
+                self._ledger, self._venue, expected_head=self._head, clock=self._clock,
+            )
+            record(result, "worker_shutdown_final")
+            if result.blockers or result.expected_positions or any(
+                not (o.observation and o.observation.terminal) for o in result.orders
+            ):
+                raise PaperDeliveryError("worker shutdown not independently flat and reconciled")
+        except Exception as exc:
+            errors.append(exc)
+        if errors:
+            raise ExceptionGroup("paper shutdown incomplete", errors)
 
     def _loop(self) -> None:
         self._audit = Journal(self._audit_path, require_lossless=True)
+        errors: list[Exception] = []
         try:
             self._record("worker_start", authorization_sha256=self._authorization.digest,
                          policy_sha256=self._ledger.policy.digest,
@@ -376,7 +409,12 @@ class SupervisedPaperWorker:
             while not self._stop.is_set():
                 self._source.check()
                 self._audit.check()
-                if time.monotonic() >= self._next_reconcile:
+                now = time.monotonic()
+                hint_due = (
+                    self._hints is not None and now >= self._hint_not_before
+                    and self._hints.snapshot().generation != self._hint_generation
+                )
+                if now >= self._next_reconcile or hint_due:
                     self._maintain()
                 try:
                     candidate = self._queue.get(timeout=0.1)
@@ -384,30 +422,52 @@ class SupervisedPaperWorker:
                     continue
                 self._process(candidate)
         except Exception as exc:
-            self.stop_admission()
-            if self._trip is not None:
-                self._trip(f"worker_fault:{type(exc).__name__}")
-            self._record("worker_fault", reason=type(exc).__name__)
-            raise
-        finally:
+            errors.append(exc)
             self.stop_admission()
             try:
-                while True:
-                    try:
-                        candidate = self._queue.get_nowait()
-                    except queue.Empty:
-                        break
+                if self._trip is not None:
+                    self._trip(f"worker_fault:{type(exc).__name__}")
+            except Exception as trip_error:
+                errors.append(trip_error)
+            try:
+                self._record("worker_fault", reason=type(exc).__name__)
+            except Exception as audit_error:
+                errors.append(audit_error)
+        finally:
+            self.stop_admission()
+            while True:
+                try:
+                    candidate = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                try:
                     self._disposition(candidate, "NOT_DISPATCHED", "supervisor_stopped")
+                except Exception as exc:
+                    errors.append(exc)
+            try:
                 self._shutdown()
-            finally:
+            except Exception as exc:
+                errors.append(exc)
+            try:
                 self._audit.close()
+            except Exception as exc:
+                errors.append(exc)
+        if errors:
+            raise ExceptionGroup("paper worker failed", errors)
 
     async def run(self) -> None:
         # Cancelling to_thread alone does not stop a running thread. Close the
         # admission gate first and join the in-flight call before session sealing.
         task = asyncio.create_task(asyncio.to_thread(self._loop))
+        hints = self._hints
+        stream = asyncio.create_task(run_paper_hints(hints)) if hints is not None else None
         try:
             await asyncio.shield(task)
         finally:
             self.stop_admission()
-            await task
+            try:
+                await task
+            finally:
+                if stream is not None:
+                    stream.cancel()
+                    await asyncio.gather(stream, return_exceptions=True)

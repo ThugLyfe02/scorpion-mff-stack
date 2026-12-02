@@ -40,6 +40,7 @@ from .provenance import stable_hash
 from .session_calendar import session_hours
 from .session_service import (
     MAX_PAPER_JOURNAL_BYTES,
+    MAX_PAPER_RECORD_BYTES,
     JournalError,
     _journal_identity,
     decode_paper_record,
@@ -339,7 +340,62 @@ class AlpacaEquityPaperVenue:
             raise PaperDeliveryError("paper cancellation outcome uncertain")
 
 
-def _durable_prefix(path: Path) -> tuple[dict[str, object], tuple[dict[str, object], ...]]:
+class VerifiedPrefixReader:
+    """Worker-local append-only parse cache; never skip hashing existing disk bytes.
+
+    The full prefix is still read and hashed every time. Only JSON decoding and
+    sequence checks for the already verified, identical prefix are reused.
+    A replacement checkpoint cannot legitimize a rewrite or truncation.
+    The cache is single-consumer and may not be used across journal paths.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._length = 0
+        self._digest = hashlib.sha256(b"").hexdigest()
+        self._rows: list[dict[str, object]] = []
+        self.decoded_records = 0
+
+    def verify(
+        self, prefix: bytes, checkpoint: dict[str, object],
+    ) -> tuple[dict[str, object], ...]:
+        if len(prefix) < self._length:
+            raise PaperDeliveryError("durable journal prefix regressed")
+        digest = hashlib.sha256(memoryview(prefix)[:self._length])
+        if digest.hexdigest() != self._digest:
+            raise PaperDeliveryError("previous durable journal prefix changed")
+        tail = prefix[self._length:]
+        digest.update(tail)
+        identity = digest.hexdigest()
+        count = checkpoint.get("records")
+        if (
+            type(count) is not int or count < len(self._rows)
+            or checkpoint != {
+                "schema": "scorpion.paper-intent-journal-receipt.v1",
+                "authority": "PAPER_INTENT_ONLY", "records": count,
+                "bytes": len(prefix), "sha256": identity,
+            }
+        ):
+            raise PaperDeliveryError("durable prefix identity mismatch")
+        additions: list[dict[str, object]] = []
+        for line in io.BytesIO(tail):
+            if not line.endswith(b"\n") or len(line) > MAX_PAPER_RECORD_BYTES:
+                raise PaperDeliveryError("durable prefix record framing")
+            row = decode_paper_record(line)
+            if type(row.get("seq")) is not int or row["seq"] != len(self._rows)+len(additions)+1:
+                raise PaperDeliveryError("durable prefix record sequence")
+            additions.append(row)
+        if len(self._rows)+len(additions) != count:
+            raise PaperDeliveryError("durable prefix record count")
+        self._rows.extend(additions)
+        self._length, self._digest = len(prefix), identity
+        self.decoded_records += len(additions)
+        return tuple(self._rows)
+
+
+def _durable_prefix(
+    path: Path, reader: VerifiedPrefixReader | None = None,
+) -> tuple[dict[str, object], tuple[dict[str, object], ...]]:
     """Read a committed prefix from an active writer; ignore its nondurable tail.
 
     The checkpoint may advance while we read. Its previously committed prefix must
@@ -357,25 +413,34 @@ def _durable_prefix(path: Path) -> tuple[dict[str, object], tuple[dict[str, obje
         raise PaperDeliveryError("invalid durable prefix size")
     with path.open("rb") as handle:
         prefix = handle.read(length)
-    records: list[dict[str, object]] = []
-    if len(prefix) != length or _journal_identity(io.BytesIO(prefix), records=records) != checkpoint:
+    if len(prefix) != length:
         raise PaperDeliveryError("durable prefix identity mismatch")
+    if reader is not None:
+        if reader.path != path:
+            raise PaperDeliveryError("durable prefix reader path mismatch")
+        rows = reader.verify(prefix, checkpoint)
+    else:
+        records: list[dict[str, object]] = []
+        if _journal_identity(io.BytesIO(prefix), records=records) != checkpoint:
+            raise PaperDeliveryError("durable prefix identity mismatch")
+        rows = tuple(records)
     if journal_receipt_path(path).exists():
         raise PaperDeliveryError("journal closed during dispatch preparation")
-    return checkpoint, tuple(records)
+    return checkpoint, rows
 
 
 def request_from_live_journal(
     path: Path, seq: int, *, policy: PaperRiskPolicy, now: datetime,
     ledger_report: PaperDeliveryReport, exit_limit: Decimal | None = None,
     expected_record_sha256: str | None = None,
+    prefix_reader: VerifiedPrefixReader | None = None,
 ) -> PaperOrderRequest:
     """Bind the dispatch to a frozen, durable current-session intention.
 
     Exit prices are independently supplied by the operator, never inferred from
     a synthetic fill. The pilot supports only one exit per call.
     """
-    receipt, rows = _durable_prefix(path)
+    receipt, rows = _durable_prefix(path, prefix_reader)
     if not 1 <= seq <= len(rows):
         raise PaperDeliveryError("requested intent is not durable")
     start, row = rows[0], rows[seq - 1]
@@ -480,6 +545,7 @@ def dispatch_paper_intent(
     exit_limit: Decimal | None = None, clock: Callable[[], datetime] = lambda: datetime.now(UTC),
     supervisor_guard: Callable[[], bool] = lambda: True,
     expected_record_sha256: str | None = None,
+    prefix_reader: VerifiedPrefixReader | None = None,
 ) -> PaperDeliveryReport:
     """Explicit invocation. Persist first, send once, never retry a side effect.
 
@@ -497,7 +563,7 @@ def dispatch_paper_intent(
     req = request_from_live_journal(
         journal, seq, policy=ledger.policy, now=clock(),
         ledger_report=status, exit_limit=exit_limit,
-        expected_record_sha256=expected_record_sha256,
+        expected_record_sha256=expected_record_sha256, prefix_reader=prefix_reader,
     )
     # Recheck the actual safety state immediately before reserving and sending.
     if not _latch_ok(latch_path):
@@ -515,7 +581,7 @@ def dispatch_paper_intent(
         latest = request_from_live_journal(
             journal, seq, policy=ledger.policy, now=clock(),
             ledger_report=status, exit_limit=exit_limit,
-            expected_record_sha256=expected_record_sha256,
+            expected_record_sha256=expected_record_sha256, prefix_reader=prefix_reader,
         )
         if latest.intent_sha256 != req.intent_sha256:
             return reserved

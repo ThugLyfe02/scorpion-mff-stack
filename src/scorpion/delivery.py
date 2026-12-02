@@ -854,6 +854,40 @@ class PaperDeliveryLedger:
             db.execute("BEGIN")
             return self._report(self._load(db, expected_head))
 
+    def checkpoint_extension(
+        self, *, anchor_sequence: int, anchor_head: str,
+    ) -> dict[str, object]:
+        """Export exact hash-chain suffix in one read-only snapshot for a separate witness."""
+        if type(anchor_sequence) is not int or not 0 <= anchor_sequence <= _PAPER_MAX_EVENTS:
+            raise PaperDeliveryError("invalid checkpoint anchor sequence")
+        anchor_head = _paper_digest(anchor_head)
+        with closing(self._connect_readonly()) as db:
+            db.execute("BEGIN")
+            state = self._load(db)
+            if anchor_sequence == 0:
+                if anchor_head != _PAPER_GENESIS:
+                    raise PaperDeliveryError("invalid genesis anchor")
+            else:
+                row = db.execute(
+                    "SELECT event_hash FROM paper_delivery_events WHERE sequence=?",
+                    (anchor_sequence,),
+                ).fetchone()
+                if row is None or row["event_hash"] != anchor_head:
+                    raise PaperDeliveryError("checkpoint anchor absent or conflicting")
+            if state.sequence <= anchor_sequence:
+                raise PaperDeliveryError("checkpoint extension empty")
+            events = [dict(row) for row in db.execute(
+                "SELECT * FROM paper_delivery_events WHERE sequence>? ORDER BY sequence",
+                (anchor_sequence,),
+            )]
+            return {
+                "schema": "scorpion.paper-checkpoint-extension.v1",
+                "authority": "RECOVERY_REVIEW_ONLY", "policy_sha256": self.policy.digest,
+                "account_id": self.policy.account_id, "session_date": self.policy.session_date,
+                "anchor_sequence": anchor_sequence, "anchor_head": anchor_head,
+                "sequence": state.sequence, "head": state.head, "events": events,
+            }
+
     def inspect_lineage(
         self, *, anchor_sequence: int, anchor_head: str,
         snapshot: PaperAccountSnapshot | None = None,

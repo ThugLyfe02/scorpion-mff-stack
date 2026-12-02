@@ -714,3 +714,39 @@ def test_cross_report_fee_conservation_detects_equal_net_disagreement(cost_fixtu
     assert compare_fee_evidence(report.orders, []) == ("cross_report_entry_fee_unavailable",)
     with pytest.raises(ValueError, match="duplicate fee"):
         compare_fee_evidence(report.orders, fees+fees)
+
+
+def test_normalized_cost_v2_reproduces_pinned_csv(tmp_path, cost_fixture):
+    from scorpion.paper_cost_draft import prepare_cost_draft
+    from scorpion.paper_source_normalization import normalize_cost_sources
+    from scorpion.provenance import canonical_json
+
+    admission, kwargs, _ = _cost_draft_inputs(tmp_path, cost_fixture)
+    raw_fee = kwargs["fee_source"]
+    raw_quote = kwargs["quote_source"]
+    raw_fee.write_text("venue_order_id,fees_usd,rebates_usd\nfixture-INITIAL,0.30,0.05\n")
+    mark = cost_fixture.payload["marks"][0]
+    raw_quote.write_text(
+        "quote_id,ticker,event_ts_utc,received_ts_utc,kind,bid,ask\n"
+        + ",".join((mark["quote_id"], mark["ticker"], mark["event_ts_utc"],
+                    mark["received_ts_utc"], "QUOTE", mark["bid"], mark["ask"]))+"\n"
+    )
+    path = tmp_path / "v2-normalized.json"
+    receipt = normalize_cost_sources(
+        admission, outcome_draft=kwargs["outcome_draft"],
+        outcome_draft_pin=kwargs["outcome_draft_pin"], fee_path=raw_fee,
+        fee_pin=hashlib.sha256(raw_fee.read_bytes()).hexdigest(), quote_path=raw_quote,
+        quote_pin=hashlib.sha256(raw_quote.read_bytes()).hexdigest(),
+        market_source_id=cost_fixture.payload["market_source_id"],
+        through=datetime.fromisoformat(THROUGH), collected=datetime.fromisoformat(REVIEWED),
+        output=path,
+    )
+    kwargs["source"], kwargs["source_pin"] = path, receipt.source_sha256
+    result = prepare_cost_draft(admission, **kwargs, output=tmp_path / "v2-cost.json")
+    assert result.mark_rows == result.fee_rows == 1
+    forged = json.loads(path.read_bytes())
+    forged["fees"][0]["fees_usd"] = "0"
+    path.write_text(canonical_json(forged))
+    kwargs["source_pin"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="differ from pinned CSV"):
+        prepare_cost_draft(admission, **kwargs, output=tmp_path / "v2-forged.json")

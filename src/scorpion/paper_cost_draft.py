@@ -174,7 +174,7 @@ def _material(
         "fees", "quotes", "session_coverage",
     })
     if (
-        data["schema"] != "scorpion.paper-cost-source.v1"
+        data["schema"] not in ("scorpion.paper-cost-source.v1", "scorpion.paper-cost-source.v2")
         or data["authority"] != "RESEARCH_ONLY"
         or data["account_ref"] != outcome.account_ref
         or data["market_source_id"] != policy.market_source_id
@@ -185,8 +185,16 @@ def _material(
     ):
         raise ValueError("cost normalized source scope")
     fee_pin, quote_pin = _text(data["fee_source_sha256"]), _text(data["quote_source_sha256"])
-    _pin(fee_source, fee_pin)
-    _pin(quote_source, quote_pin)
+    fee_raw = _pin(fee_source, fee_pin)
+    quote_raw = _pin(quote_source, quote_pin)
+    if data["schema"] == "scorpion.paper-cost-source.v2":
+        from .paper_source_normalization import normalize_fee_csv, normalize_quote_csv
+
+        if (
+            canonical_json(normalize_fee_csv(fee_raw)) != canonical_json(data["fees"])
+            or canonical_json(normalize_quote_csv(quote_raw)) != canonical_json(data["quotes"])
+        ):
+            raise ValueError("normalized cost rows differ from pinned CSV inputs")
     identities = (source_pin, fee_pin, quote_pin, outcome.journal_sha256,
                   outcome.export_sha256, outcome.source_artifact_sha256)
     if len(set(identities)) != len(identities):
