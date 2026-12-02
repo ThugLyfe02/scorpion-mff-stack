@@ -36,6 +36,8 @@ jobs:
           python -m scorpion aegis-foundry --out aegis-foundry-report.json
       - name: Measure exact decision compression offline
         run: python -m scorpion aegis-compression-lab --out aegis-compression-report.json
+      - name: Measure compression across favorable and unfavorable workloads
+        run: python -m scorpion aegis-compression-atlas --out aegis-atlas-report.json
       - name: Measure strict paper capture on CI filesystem (synthetic)
         run: |
           python -m scorpion paper-capture-benchmark --samples 2048 --batch 64
@@ -50,5 +52,6 @@ jobs:
             aegis-mirage-report.json
             aegis-foundry-report.json
             aegis-compression-report.json
+            aegis-atlas-report.json
           if-no-files-found: ignore
           retention-days: 30
