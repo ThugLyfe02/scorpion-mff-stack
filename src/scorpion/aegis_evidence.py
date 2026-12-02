@@ -79,7 +79,7 @@ def search_attempts(
         status = _text(row["status"])
         report = row["report_sha256"]
         if status == "SIMULATION_COMPLETED":
-            _hex(report, 32)
+            report = _hex(report, 32).hex()
         elif status != "ATTEMPT_FAILED" or report is not None:
             raise ValueError("receipt status")
         stamp = _stamp(row["as_of"])
@@ -90,7 +90,7 @@ def search_attempts(
             raise ValueError("receipt failure roster")
         receipt = ExperimentReceipt(
             prior, _hex(row["plan_sha256"], 32).hex(), _hex(row["tape_sha256"], 32).hex(),
-            report, stamp, status, tuple(_text(v) for v in row["failure_codes"]),
+            report if isinstance(report, str) else None, stamp, status, tuple(_text(v) for v in row["failure_codes"]),
         )
         if canonical_json(receipt).encode() != raw:
             raise ValueError("receipt canonical encoding")

@@ -27,6 +27,7 @@ _REGIMES = ("UP", "DOWN", "SIDEWAYS", "VOLATILE", "LIQUIDITY_STRESS")
 def _number(v: object, lo: float, hi: float) -> float:
     if type(v) not in (int, float):
         raise ValueError("aegis numeric type")
+    assert isinstance(v, (int, float))
     n = float(v)
     if not math.isfinite(n) or not lo <= n <= hi:
         raise ValueError("aegis numeric bound")
@@ -256,12 +257,12 @@ def evaluate(plan: Plan, tape: dict[date, TapeRow], tape_pin: str, as_of: dateti
     panels: dict[str, tuple[ShadowDay, ...]] = {}
     for arm in plan.arms:
         history: list[float] = []
-        rows: list[ShadowDay] = []
+        generated: list[ShadowDay] = []
         for day in elapsed:
             row = tape.get(day)
             if row is None:
                 history.clear()
-                rows.append(ShadowDay(day, None, None, None, None, None, None, "UNKNOWN"))
+                generated.append(ShadowDay(day, None, None, None, None, None, None, "UNKNOWN"))
                 continue
             history.append(row.prior_return)
             exposure = _position(arm, row, history)
@@ -269,9 +270,9 @@ def evaluate(plan: Plan, tape: dict[date, TapeRow], tape_pin: str, as_of: dateti
             gross = exposure*row.market_return*10000
             benchmark = exposure*row.benchmark_return*10000
             cost = exposure*(row.spread_bps+plan.fee_bps)
-            rows.append(ShadowDay(day, exposure, gross, benchmark, gross-benchmark,
+            generated.append(ShadowDay(day, exposure, gross, benchmark, gross-benchmark,
                                   cost, gross-cost, row.regime))
-        panels[arm.name] = tuple(rows)
+        panels[arm.name] = tuple(generated)
     results = []
     # One family includes all non-reference comparisons; no selection-based refund.
     alpha = plan.alpha/len(plan.arms)
