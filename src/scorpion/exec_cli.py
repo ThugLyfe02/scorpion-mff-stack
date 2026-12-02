@@ -488,6 +488,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     paper_cancel.add_argument("--client-id", required=True)
     for command in (paper_cancel, paper_sweep):
         command.add_argument("--authorize-paper-cancel", action="store_true", required=True)
+    checkpoint_export = sub.add_parser("paper-checkpoint-export")
+    checkpoint_accept = sub.add_parser("paper-checkpoint-accept")
+    checkpoint_verify = sub.add_parser("paper-checkpoint-verify")
+    for command in (checkpoint_export, checkpoint_accept, checkpoint_verify):
+        command.add_argument("--policy", type=Path, required=True)
+        command.add_argument("--policy-sha256", required=True)
+    checkpoint_export.add_argument("--ledger", type=Path, required=True)
+    checkpoint_export.add_argument("--anchor-sequence", type=int, required=True)
+    checkpoint_export.add_argument("--anchor-head", required=True)
+    checkpoint_export.add_argument("--out", type=Path, required=True)
+    checkpoint_accept.add_argument("--extension", type=Path, required=True)
+    checkpoint_accept.add_argument("--extension-sha256", required=True)
+    checkpoint_accept.add_argument("--witness-state", type=Path, required=True)
+    checkpoint_accept.add_argument("--witness-key", type=Path, required=True)
+    checkpoint_accept.add_argument("--previous-receipt-sha256", required=True)
+    checkpoint_accept.add_argument("--out", type=Path, required=True)
+    checkpoint_verify.add_argument("--receipt", type=Path, required=True)
+    checkpoint_verify.add_argument("--receipt-sha256", required=True)
+    checkpoint_verify.add_argument("--public-key-hex", required=True)
     recovery_audit = sub.add_parser("paper-recovery-audit")
     recovery_audit.add_argument("--ledger", type=Path, required=True)
     recovery_audit.add_argument("--policy", type=Path, required=True)
@@ -844,6 +863,47 @@ def main(argv: Sequence[str] | None = None) -> int:
             _print({"ok": False, "reason": type(exc).__name__})
             return 1
         return 0
+    if args.command in (
+        "paper-checkpoint-export", "paper-checkpoint-accept", "paper-checkpoint-verify",
+    ):
+        import hashlib
+        import sqlite3
+        from dataclasses import asdict
+
+        from .delivery import PaperDeliveryLedger
+        from .execution_meta_labels import _bounded_bytes
+        from .paper_checkpoint_witness import accept_file, export_extension, verify_receipt
+        from .paper_venue import load_paper_risk_policy
+
+        try:
+            witness_policy = load_paper_risk_policy(args.policy, args.policy_sha256)
+            if args.command == "paper-checkpoint-export":
+                extension_pin = export_extension(
+                    ledger=PaperDeliveryLedger(args.ledger, witness_policy),
+                    anchor_sequence=args.anchor_sequence, anchor_head=args.anchor_head,
+                    output=args.out,
+                )
+                _print({"extension_sha256": extension_pin, "authorizes_orders": False})
+            elif args.command == "paper-checkpoint-accept":
+                witness_receipt = accept_file(
+                    extension=args.extension, extension_pin=args.extension_sha256,
+                    state_path=args.witness_state, policy=witness_policy,
+                    key_path=args.witness_key,
+                    expected_previous_receipt=args.previous_receipt_sha256, output=args.out,
+                )
+                _print(asdict(witness_receipt))
+            else:
+                receipt_raw = _bounded_bytes(args.receipt, 65536)
+                if hashlib.sha256(receipt_raw).hexdigest() != args.receipt_sha256:
+                    raise ValueError("witness receipt pin mismatch")
+                _print(asdict(verify_receipt(
+                    receipt_raw, public_key=bytes.fromhex(args.public_key_hex),
+                    policy=witness_policy,
+                )))
+            return 0
+        except (OSError, ValueError, ImportError, sqlite3.Error, KeyError, TypeError) as exc:
+            _print({"ok": False, "reason": type(exc).__name__, "authorizes_orders": False})
+            return 1
     if args.command == "paper-recovery-audit":
         import sqlite3
         from dataclasses import asdict

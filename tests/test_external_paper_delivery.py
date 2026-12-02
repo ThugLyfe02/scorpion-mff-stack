@@ -936,3 +936,52 @@ def test_recovery_external_absence_is_not_nonexecution(tmp_path, ledger, monkeyp
     assert "unresolved_order_state" in result.blockers
     assert result.buy_commitment_usd == Decimal("60")
     assert obj.status(expected_head=sent.chain_sha256).orders[0].observation is None
+
+
+def test_external_checkpoint_witness_fork_retry_and_signature(tmp_path, ledger):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from scorpion.paper_checkpoint_witness import (
+        GENESIS,
+        accept_extension,
+        verify_receipt,
+    )
+    from scorpion.provenance import canonical_json
+
+    obj, head = ledger
+    key = Ed25519PrivateKey.generate()
+    public = key.public_key().public_bytes_raw()
+    store = tmp_path / "witness.db"
+
+    def accept(raw, previous):
+        return accept_extension(
+            state_path=store, raw=raw, policy=POLICY, private_key=key,
+            expected_previous_receipt=previous, now=NOW,
+        )
+
+    first = canonical_json(obj.checkpoint_extension(
+        anchor_sequence=0, anchor_head=GENESIS,
+    )).encode()
+    first_raw = accept(first, GENESIS)
+    receipt = verify_receipt(first_raw, public_key=public, policy=POLICY)
+    assert receipt.sequence == 1 and receipt.head == head
+    assert not receipt.resume_authorized and not receipt.independent_custody_verified
+    assert first_raw == accept(first, GENESIS)
+    reserved = obj.reserve_dispatch(request(), snapshot(), now=NOW, expected_head=head)
+    extension = canonical_json(obj.checkpoint_extension(
+        anchor_sequence=1, anchor_head=head,
+    )).encode()
+    final_raw = accept(extension, receipt.receipt_sha256)
+    final = verify_receipt(final_raw, public_key=public, policy=POLICY)
+    assert final.head == reserved.chain_sha256 and final.sequence == 2
+    assert final_raw == accept(extension, receipt.receipt_sha256)
+    with pytest.raises(ValueError, match="stale pin"):
+        accept(first, GENESIS)
+    mutated = json.loads(extension)
+    mutated["events"][0]["payload_json"] = "{}"
+    with pytest.raises(ValueError, match="digest mismatch"):
+        accept(canonical_json(mutated).encode(), final.receipt_sha256)
+    with pytest.raises(ValueError, match="signature invalid"):
+        verify_receipt(final_raw, public_key=Ed25519PrivateKey.generate().public_key()
+                       .public_bytes_raw(), policy=POLICY)
+    assert obj.status(expected_head=final.head).events == 2

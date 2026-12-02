@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -77,7 +77,7 @@ async def _deny_redirect(
 
 
 async def run_paper_hints(
-    hints: VenueHints, *, sleep: Callable[[float], Any] = asyncio.sleep,
+    hints: VenueHints, *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> None:
     """Authenticate and listen only. Reconnect with bounded backoff.
 
@@ -109,7 +109,9 @@ async def run_paper_hints(
                             or auth["data"].get("status") != "authorized"
                         ):
                             raise ValueError("paper stream authorization refused")
-                        await ws.send_json({"action": "listen", "data": {"streams": ["trade_updates"]}})
+                        await ws.send_json({
+                            "action": "listen", "data": {"streams": ["trade_updates"]},
+                        })
                         listen = await _receive(ws)
                         if (
                             listen.get("stream") != "listening"
