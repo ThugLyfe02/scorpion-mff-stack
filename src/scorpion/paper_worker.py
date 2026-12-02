@@ -360,30 +360,45 @@ class SupervisedPaperWorker:
         self._next_reconcile = 0.0
 
     def _shutdown(self) -> None:
-        # No new orders, including no speculative market liquidation. Only exact
-        # observed working identities may receive one durably claimed cancellation.
-        result = recover_paper_orders(
-            self._ledger, self._venue, expected_head=self._head, clock=self._clock,
-        )
-        self._result(result, kind="worker_shutdown_reconcile")
-        for order in result.orders:
-            if order.observation and not order.observation.terminal and not order.cancel_requested:
-                result = cancel_paper_order(
-                    self._ledger, self._venue, client_id=order.client_id,
-                    expected_head=self._head, clock=self._clock,
-                )
-                self._result(result, kind="worker_shutdown_cancel")
-        result = recover_paper_orders(
-            self._ledger, self._venue, expected_head=self._head, clock=self._clock,
-        )
-        self._result(result, kind="worker_shutdown_final")
-        if result.blockers or result.expected_positions or any(
-            not (o.observation and o.observation.terminal) for o in result.orders
-        ):
-            raise PaperDeliveryError("worker shutdown not independently flat and reconciled")
+        # Audit failure must not prevent attempts to cancel already-known
+        # working orders. CAS or venue failures still stop recovery rather
+        # than adopting an unknown ledger head or retrying a side effect.
+        errors: list[Exception] = []
+
+        def record(report: PaperDeliveryReport, kind: str) -> None:
+            try:
+                self._result(report, kind=kind)
+            except Exception as exc:
+                errors.append(exc)
+
+        try:
+            result = recover_paper_orders(
+                self._ledger, self._venue, expected_head=self._head, clock=self._clock,
+            )
+            record(result, "worker_shutdown_reconcile")
+            for order in result.orders:
+                if order.observation and not order.observation.terminal and not order.cancel_requested:
+                    result = cancel_paper_order(
+                        self._ledger, self._venue, client_id=order.client_id,
+                        expected_head=self._head, clock=self._clock,
+                    )
+                    record(result, "worker_shutdown_cancel")
+            result = recover_paper_orders(
+                self._ledger, self._venue, expected_head=self._head, clock=self._clock,
+            )
+            record(result, "worker_shutdown_final")
+            if result.blockers or result.expected_positions or any(
+                not (o.observation and o.observation.terminal) for o in result.orders
+            ):
+                raise PaperDeliveryError("worker shutdown not independently flat and reconciled")
+        except Exception as exc:
+            errors.append(exc)
+        if errors:
+            raise ExceptionGroup("paper shutdown incomplete", errors)
 
     def _loop(self) -> None:
         self._audit = Journal(self._audit_path, require_lossless=True)
+        errors: list[Exception] = []
         try:
             self._record("worker_start", authorization_sha256=self._authorization.digest,
                          policy_sha256=self._ledger.policy.digest,
@@ -404,23 +419,38 @@ class SupervisedPaperWorker:
                     continue
                 self._process(candidate)
         except Exception as exc:
-            self.stop_admission()
-            if self._trip is not None:
-                self._trip(f"worker_fault:{type(exc).__name__}")
-            self._record("worker_fault", reason=type(exc).__name__)
-            raise
-        finally:
+            errors.append(exc)
             self.stop_admission()
             try:
-                while True:
-                    try:
-                        candidate = self._queue.get_nowait()
-                    except queue.Empty:
-                        break
+                if self._trip is not None:
+                    self._trip(f"worker_fault:{type(exc).__name__}")
+            except Exception as trip_error:
+                errors.append(trip_error)
+            try:
+                self._record("worker_fault", reason=type(exc).__name__)
+            except Exception as audit_error:
+                errors.append(audit_error)
+        finally:
+            self.stop_admission()
+            while True:
+                try:
+                    candidate = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                try:
                     self._disposition(candidate, "NOT_DISPATCHED", "supervisor_stopped")
+                except Exception as exc:
+                    errors.append(exc)
+            try:
                 self._shutdown()
-            finally:
+            except Exception as exc:
+                errors.append(exc)
+            try:
                 self._audit.close()
+            except Exception as exc:
+                errors.append(exc)
+        if errors:
+            raise ExceptionGroup("paper worker failed", errors)
 
     async def run(self) -> None:
         # Cancelling to_thread alone does not stop a running thread. Close the

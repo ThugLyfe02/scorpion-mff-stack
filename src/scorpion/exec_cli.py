@@ -267,6 +267,12 @@ async def _run_session(args: argparse.Namespace) -> int:
     ):
         LOGGER.error("worker requires explicit authorization, pins, ingress, capture and PAPER")
         return 2
+    if worker_enabled:
+        from .paper_storage_safety import sqlite_wal_patch_supported
+
+        if not sqlite_wal_patch_supported():
+            LOGGER.error("paper worker requires a SQLite release with upstream WAL-reset fix")
+            return 2
     if worker_enabled and datetime.now(MARKET_TZ) >= hours[0]:
         LOGGER.error("qualified worker requires a pre-open start")
         return 2
@@ -430,6 +436,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     probe.add_argument("--timeout", type=float, default=20.0)
     probe.add_argument("--authorize-subscription", action="store_true", required=True)
     sub.add_parser("preflight")
+    sub.add_parser("paper-storage-check")
     journal_verify = sub.add_parser("verify-paper-journal")
     journal_verify.add_argument("--journal", type=Path, required=True)
     market_replay = sub.add_parser("paper-market-replay")
@@ -737,6 +744,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sqlite3.Error) as exc:
             _print({"ok": False, "reason": type(exc).__name__})
             return 1
+    if args.command == "paper-storage-check":
+        import sqlite3
+
+        from .paper_storage_safety import sqlite_wal_patch_supported
+
+        supported = sqlite_wal_patch_supported()
+        _print({
+            "sqlite_version": sqlite3.sqlite_version,
+            "upstream_wal_reset_fix_release": supported,
+            "certifies_deployment_storage": False, "authorizes_orders": False,
+        })
+        return 0 if supported else 1
     if args.command == "paper-research-closeout":
         from dataclasses import asdict
 

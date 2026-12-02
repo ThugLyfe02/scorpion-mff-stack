@@ -985,3 +985,22 @@ def test_external_checkpoint_witness_fork_retry_and_signature(tmp_path, ledger):
         verify_receipt(final_raw, public_key=Ed25519PrivateKey.generate().public_key()
                        .public_bytes_raw(), policy=POLICY)
     assert obj.status(expected_head=final.head).events == 2
+
+
+def test_worker_shutdown_does_not_skip_cancellation_on_audit_fault(
+    tmp_path, ledger, adapter, monkeypatch,
+):
+    worker, remote, source, seq, _ = _worker_fixture(tmp_path, ledger, adapter, monkeypatch)
+    obj, head = ledger
+    _, venue = adapter
+    report = dispatch_paper_intent(
+        obj, venue, journal=source.path, seq=seq, expected_head=head,
+        latch_path=tmp_path / "synthetic", clock=lambda: NOW,
+    )
+    worker._head = report.chain_sha256
+    worker._audit.close()
+    with pytest.raises(ExceptionGroup, match="paper shutdown incomplete"):
+        worker._shutdown()
+    assert remote["posts"] == 1
+    assert remote["deletes"] == 1
+    assert obj.status(expected_head=worker._head).orders[0].state == "CANCEL_UNCERTAIN"

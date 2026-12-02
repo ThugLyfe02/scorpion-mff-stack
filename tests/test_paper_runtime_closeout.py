@@ -134,3 +134,12 @@ def test_fill_forecast_embargo_and_missing_target_preserved():
     assert last.observed_target is None
     with pytest.raises(ValueError, match="duplicate"):
         walk_forward_fill(samples+samples[:1], minimum_prior_sessions=5)
+
+
+def test_sqlite_upstream_wal_patch_gate():
+    from scorpion.paper_storage_safety import sqlite_wal_patch_supported
+
+    for version in ((3, 44, 5), (3, 50, 6), (3, 51, 2), (3, 52, 0)):
+        assert not sqlite_wal_patch_supported(version)
+    for version in ((3, 44, 6), (3, 50, 7), (3, 51, 3), (3, 53, 0)):
+        assert sqlite_wal_patch_supported(version)

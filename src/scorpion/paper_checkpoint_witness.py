@@ -23,6 +23,7 @@ from .delivery import PaperDeliveryLedger, PaperRiskPolicy, _paper_digest
 from .execution_meta_labels import _bounded_bytes, _fields, _hex, _stamp, _text, _unique_json
 from .paper_evidence_collector import _private_write
 from .provenance import canonical_json, stable_hash
+from .session_service import _fsync_directory
 
 GENESIS = "0"*64
 _DOMAIN = b"scorpion.paper-checkpoint-receipt.v1\x00"
@@ -228,6 +229,7 @@ def accept_extension(
         receipt = canonical_json({"payload": data, "signature": signature}).encode()
         db.execute("INSERT INTO receipts VALUES (?,?)", (end, receipt))
         db.execute("COMMIT")
+        _fsync_directory(state_path.parent)
         return receipt
 
 

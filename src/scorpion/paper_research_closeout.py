@@ -14,6 +14,7 @@ from decimal import ROUND_HALF_EVEN, Context, Decimal, localcontext
 from pathlib import Path
 
 from .causal_features import load_paper_intent_features
+from .config import MARKET_TZ
 from .execution_meta_labels import (
     PaperOutcomeAdmission,
     _bounded_bytes,
@@ -93,7 +94,7 @@ def delayed_opportunity(
 ) -> tuple[float | None, ...]:
     """Equal-notional fixed-beta=1 relative market move; no fill/P&L assumption."""
     end = arrival+timedelta(seconds=horizon)
-    hours = session_hours(arrival.date())
+    hours = session_hours(arrival.astimezone(MARKET_TZ).date())
     # Compare in UTC, while exchange calendar is market-local.
     if hours is None or not hours[0] <= arrival < end < hours[1]:
         return (None,)*len(delays)
@@ -168,8 +169,8 @@ def walk_forward_fill(
                     and r.available_at is not None and r.available_at <= embargo]
         buckets: dict[tuple[str, str], dict[date, list[float]]] = {}
         for item in eligible:
-            for group in ("ALL", item.spread_bucket):
-                buckets.setdefault((item.role, group), {}).setdefault(item.session, []).append(
+            for bucket_key in ("ALL", item.spread_bucket):
+                buckets.setdefault((item.role, bucket_key), {}).setdefault(item.session, []).append(
                     float(bool(item.target)),
                 )
         for row in sorted(rows, key=lambda x: x.identity):
@@ -397,8 +398,8 @@ def evaluate_closeout(
             raise ValueError("closeout order roster")
         for raw_order in raw_orders:
             order = _parse_order(raw_order)
-            label = labels.get(order.feature_hash)
-            if label is None or label.observed_fill_target is None:
+            order_label = labels.get(order.feature_hash)
+            if order_label is None or order_label.observed_fill_target is None:
                 continue
             for fill_id, qty, price, when in order.fills:
                 target = when+timedelta(seconds=plan.markout)
