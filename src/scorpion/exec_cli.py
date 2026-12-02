@@ -450,6 +450,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     collect.add_argument("--policy", type=Path, required=True)
     collect.add_argument("--policy-sha256", required=True)
     collect.add_argument("--out", type=Path, required=True)
+    collect.add_argument("--pre-open", action="store_true")
     collect.add_argument("--authorize-paper-api", action="store_true", required=True)
     ops_report = sub.add_parser("paper-campaign-report")
     for name in ("journal", "audit", "worker-config", "risk-policy", "ledger"):
@@ -540,7 +541,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     for name in ("cost-draft", "cost-export", "cost-collector-signature", "cost-reviewer-signature"):
         cost_review.add_argument("--" + name, type=Path, required=True)
     cost_review.add_argument("--cost-draft-sha256", required=True)
-    for command in (labels, costs, round_trip, worker_calibration, reviewed, cost_draft, cost_review):
+    normalize = sub.add_parser("paper-normalize-cost-source")
+    for name in ("outcome-draft", "fee-source", "quote-source", "out"):
+        normalize.add_argument("--" + name, type=Path, required=True)
+    for name in ("outcome-draft-sha256", "fee-source-sha256", "quote-source-sha256",
+                 "market-source-id", "through", "collected"):
+        normalize.add_argument("--" + name, required=True)
+    normalize.add_argument("--attest-complete-fees", action="store_true", required=True)
+    normalize.add_argument("--coverage", type=Path)
+    normalize.add_argument("--coverage-sha256")
+    round_draft = sub.add_parser("paper-prepare-round-trip")
+    round_review = sub.add_parser("paper-verify-reviewed-round-trip")
+    for command in (round_draft, round_review):
+        for name in ("outcome-draft", "opening-source", "activity-source", "fee-source",
+                     "audit", "worker-config", "risk-policy", "ledger"):
+            command.add_argument("--" + name, type=Path, required=True)
+        for name in ("outcome-draft-sha256", "opening-source-sha256", "activity-source-sha256",
+                     "worker-sha256", "ledger-head"):
+            command.add_argument("--" + name, required=True)
+    round_draft.add_argument("--out", type=Path, required=True)
+    for name in ("round-trip-draft", "round-trip-export", "round-trip-collector-signature",
+                 "round-trip-reviewer-signature"):
+        round_review.add_argument("--" + name, type=Path, required=True)
+    round_review.add_argument("--round-trip-draft-sha256", required=True)
+    for command in (labels, costs, round_trip, worker_calibration, reviewed, cost_draft,
+                    cost_review, normalize, round_draft, round_review):
         command.add_argument("--journal", type=Path, required=True)
         command.add_argument("--trust", type=Path, required=True)
         command.add_argument("--trust-sha256", required=True)
@@ -756,7 +781,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command in (
         "paper-outcome-labels", "paper-execution-costs", "paper-round-trip-reconcile",
         "paper-worker-calibration", "paper-verify-reviewed-outcomes",
-        "paper-prepare-costs", "paper-verify-reviewed-costs",
+        "paper-prepare-costs", "paper-verify-reviewed-costs", "paper-normalize-cost-source",
+        "paper-prepare-round-trip", "paper-verify-reviewed-round-trip",
     ):
         from dataclasses import asdict
 
@@ -776,6 +802,50 @@ def main(argv: Sequence[str] | None = None) -> int:
                 read_signature(args.collector_signature), read_signature(args.reviewer_signature),
                 datetime.fromisoformat(args.as_of),
             )
+            if args.command == "paper-normalize-cost-source":
+                from .paper_source_normalization import normalize_cost_sources
+
+                normalized = normalize_cost_sources(
+                    admission, outcome_draft=args.outcome_draft,
+                    outcome_draft_pin=args.outcome_draft_sha256,
+                    fee_path=args.fee_source, fee_pin=args.fee_source_sha256,
+                    quote_path=args.quote_source, quote_pin=args.quote_source_sha256,
+                    market_source_id=args.market_source_id,
+                    through=datetime.fromisoformat(args.through),
+                    collected=datetime.fromisoformat(args.collected), output=args.out,
+                    coverage=args.coverage, coverage_pin=args.coverage_sha256,
+                )
+                _print(asdict(normalized))
+                return 0
+            if args.command in ("paper-prepare-round-trip", "paper-verify-reviewed-round-trip"):
+                from .paper_round_trip_draft import prepare_round_trip, verify_round_trip
+
+                if args.command == "paper-prepare-round-trip":
+                    round_receipt = prepare_round_trip(
+                        admission, output=args.out, outcome_draft=args.outcome_draft,
+                        outcome_draft_pin=args.outcome_draft_sha256,
+                        opening_source=args.opening_source, opening_pin=args.opening_source_sha256,
+                        activity_source=args.activity_source, activity_pin=args.activity_source_sha256,
+                        fee_source=args.fee_source, audit=args.audit, worker_config=args.worker_config,
+                        worker_pin=args.worker_sha256, risk_path=args.risk_policy,
+                        ledger_path=args.ledger, ledger_head=args.ledger_head,
+                    )
+                    _print(asdict(round_receipt))
+                    return 0
+                reviewed_round = verify_round_trip(
+                    admission, draft=args.round_trip_draft, draft_pin=args.round_trip_draft_sha256,
+                    reviewed=args.round_trip_export,
+                    collector_signature=read_signature(args.round_trip_collector_signature),
+                    reviewer_signature=read_signature(args.round_trip_reviewer_signature),
+                    outcome_draft=args.outcome_draft, outcome_draft_pin=args.outcome_draft_sha256,
+                    opening_source=args.opening_source, opening_pin=args.opening_source_sha256,
+                    activity_source=args.activity_source, activity_pin=args.activity_source_sha256,
+                    fee_source=args.fee_source, audit=args.audit, worker_config=args.worker_config,
+                    worker_pin=args.worker_sha256, risk_path=args.risk_policy,
+                    ledger_path=args.ledger, ledger_head=args.ledger_head,
+                )
+                _print(asdict(reviewed_round))
+                return 1 if reviewed_round.blockers else 0
             if args.command in ("paper-prepare-costs", "paper-verify-reviewed-costs"):
                 from .paper_cost_draft import prepare_cost_draft, verify_cost_draft
 
@@ -989,7 +1059,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 capture_policy = load_paper_risk_policy(args.policy, args.policy_sha256)
                 capture_receipt = collect_venue_artifact(
                     account_id=capture_policy.account_id, session_date=capture_policy.session_date,
-                    output=args.out,
+                    output=args.out, opening=args.pre_open,
                 )
                 _print(asdict(capture_receipt))
                 return 1 if capture_receipt.blockers else 0

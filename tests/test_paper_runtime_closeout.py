@@ -68,3 +68,27 @@ def test_stream_hint_coalescence_retains_racing_generation_and_no_payload():
     )
     with pytest.raises(ValueError, match="bound"):
         _message(b"x"*(256*1024+1))
+
+
+def test_strict_csv_normalization_preserves_receipt_time_and_explicit_zero():
+    from scorpion.paper_source_normalization import normalize_fee_csv, normalize_quote_csv
+
+    fees = b"venue_order_id,fees_usd,rebates_usd\norder-1,0,0.05\n"
+    assert normalize_fee_csv(fees) == [{
+        "venue_order_id": "order-1", "fees_usd": "0", "rebates_usd": "0.05",
+    }]
+    with pytest.raises(ValueError):
+        normalize_fee_csv(fees+b"order-1,0.01,0\n")
+    with pytest.raises(ValueError):
+        normalize_fee_csv(b"venue_order_id,fees_usd,rebates_usd\norder-1,,0\n")
+    quotes = (
+        b"quote_id,ticker,event_ts_utc,received_ts_utc,kind,bid,ask\n"
+        b"q1,XYZ,2026-11-24T15:00:00Z,2026-11-24T15:00:01Z,QUOTE,10.0,10.1\n"
+        b"q2,XYZ,2026-11-24T15:00:02Z,2026-11-24T15:00:02Z,GAP,,\n"
+    )
+    rows = normalize_quote_csv(quotes)
+    assert rows[0]["received_ts_utc"] == "2026-11-24T15:00:01+00:00"
+    assert rows[1]["bid"] is None
+    with pytest.raises(ValueError):
+        normalize_quote_csv(quotes+b"q3,XYZ,2026-11-24T14:59:00Z,"
+                            b"2026-11-24T15:00:03Z,QUOTE,10,11\n")
