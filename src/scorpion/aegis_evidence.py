@@ -90,7 +90,8 @@ def search_attempts(
             raise ValueError("receipt failure roster")
         receipt = ExperimentReceipt(
             prior, _hex(row["plan_sha256"], 32).hex(), _hex(row["tape_sha256"], 32).hex(),
-            report if isinstance(report, str) else None, stamp, status, tuple(_text(v) for v in row["failure_codes"]),
+            report if isinstance(report, str) else None, stamp, status,
+            tuple(_text(v) for v in row["failure_codes"]),
         )
         if canonical_json(receipt).encode() != raw:
             raise ValueError("receipt canonical encoding")
