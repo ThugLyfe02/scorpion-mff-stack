@@ -80,10 +80,11 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         compression = sub.add_parser(name)
         compression.add_argument("--samples", type=int, default=100)
         compression.add_argument("--out", type=Path, required=True)
-    ablation = sub.add_parser("aegis-ablation-plan")
-    ablation.add_argument("--input", type=Path, required=True)
-    ablation.add_argument("--input-sha256", required=True)
-    ablation.add_argument("--out", type=Path, required=True)
+    for name in ("aegis-ablation-plan", "aegis-resource-frontier"):
+        ablation = sub.add_parser(name)
+        ablation.add_argument("--input", type=Path, required=True)
+        ablation.add_argument("--input-sha256", required=True)
+        ablation.add_argument("--out", type=Path, required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -97,12 +98,20 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-parallax", "aegis-omega", "aegis-foundry", "aegis-ghost", "aegis-review-cycle",
         "aegis-verify-cycle-custody", "aegis-darwin", "aegis-firewall", "aegis-singularity",
         "aegis-compression-lab", "aegis-compression-atlas", "aegis-ablation-plan",
+        "aegis-resource-frontier",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-resource-frontier":
+            from .aegis_resource_frontier import review_frontier
+
+            raw = canonical_json(review_frontier(args.input, args.input_sha256))
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0
         if args.command == "aegis-ablation-plan":
             from .aegis_ablation import plan_ablations
 
