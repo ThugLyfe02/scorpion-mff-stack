@@ -76,7 +76,7 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         singularity.add_argument("--"+field+"-sha256", required=True)
     singularity.add_argument("--as-of", required=True)
     singularity.add_argument("--out", type=Path, required=True)
-    for name in ("aegis-compression-lab", "aegis-compression-atlas"):
+    for name in ("aegis-compression-lab", "aegis-compression-atlas", "aegis-dispatch-lab"):
         compression = sub.add_parser(name)
         compression.add_argument("--samples", type=int, default=100)
         compression.add_argument("--out", type=Path, required=True)
@@ -98,13 +98,21 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-parallax", "aegis-omega", "aegis-foundry", "aegis-ghost", "aegis-review-cycle",
         "aegis-verify-cycle-custody", "aegis-darwin", "aegis-firewall", "aegis-singularity",
         "aegis-compression-lab", "aegis-compression-atlas", "aegis-ablation-plan",
-        "aegis-resource-frontier",
+        "aegis-resource-frontier", "aegis-dispatch-lab",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-dispatch-lab":
+            from .aegis_dispatch_lab import run_dispatch_lab
+
+            dispatch_report = run_dispatch_lab(args.samples)
+            raw = canonical_json(dispatch_report)
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0 if dispatch_report.all_equal else 1
         if args.command == "aegis-resource-frontier":
             from .aegis_resource_frontier import review_frontier
 
