@@ -43,6 +43,12 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     for name in ("aegis-mirage", "aegis-foundry"):
         rehearsal = sub.add_parser(name)
         rehearsal.add_argument("--out", type=Path, required=True)
+    cycle = sub.add_parser("aegis-review-cycle")
+    for field in ("graph", "court", "hydra", "ghost", "omega"):
+        cycle.add_argument("--"+field, type=Path, required=True)
+        cycle.add_argument("--"+field+"-sha256", required=True)
+    cycle.add_argument("--out", type=Path, required=True)
+    cycle.add_argument("--as-of", required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -53,13 +59,28 @@ def run_aegis(args: argparse.Namespace) -> int | None:
     if args.command not in {
         "aegis-arena", "aegis-record-attempt", "aegis-search-attempts", "aegis-immune",
         "aegis-verify-registration", "aegis-mirage", "aegis-axiom", "aegis-court", "aegis-hydra",
-        "aegis-parallax", "aegis-omega", "aegis-foundry", "aegis-ghost",
+        "aegis-parallax", "aegis-omega", "aegis-foundry", "aegis-ghost", "aegis-review-cycle",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-review-cycle":
+            from .aegis_cycle import Source, review_cycle
+
+            cycle = review_cycle(
+                graph=Source(args.graph, args.graph_sha256),
+                court=Source(args.court, args.court_sha256),
+                hydra=Source(args.hydra, args.hydra_sha256),
+                ghost=Source(args.ghost, args.ghost_sha256),
+                omega=Source(args.omega, args.omega_sha256),
+                as_of=datetime.fromisoformat(args.as_of),
+            )
+            raw = canonical_json(cycle)
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 1 if cycle.status == "REHEARSAL_FAILED" else 0
         if args.command == "aegis-ghost":
             from .aegis_ghost import assess_continuity
 
