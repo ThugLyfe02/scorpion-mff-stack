@@ -192,6 +192,7 @@ def live_prefix(path: Path) -> int:
     journal.submit({
         "kind": "session_start", "mode": "PAPER", "session_date": str(DAY),
         "rules_sha256": RULES.sha256, "signal_ingress_enabled": True, "latch_armed": True,
+        "market_capture_enabled": True, "market_dataset": "XNAS.ITCH", "market_schema": "mbp-1",
         "ts_utc": OPEN.isoformat(),
     })
     journal.submit({
