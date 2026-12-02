@@ -66,6 +66,12 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         darwin.add_argument("--"+field+"-sha256", required=True)
     darwin.add_argument("--as-of", required=True)
     darwin.add_argument("--out", type=Path, required=True)
+    singularity = sub.add_parser("aegis-singularity")
+    for field in ("policy", "court", "measurements"):
+        singularity.add_argument("--"+field, type=Path, required=True)
+        singularity.add_argument("--"+field+"-sha256", required=True)
+    singularity.add_argument("--as-of", required=True)
+    singularity.add_argument("--out", type=Path, required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -77,13 +83,25 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-arena", "aegis-record-attempt", "aegis-search-attempts", "aegis-immune",
         "aegis-verify-registration", "aegis-mirage", "aegis-axiom", "aegis-court", "aegis-hydra",
         "aegis-parallax", "aegis-omega", "aegis-foundry", "aegis-ghost", "aegis-review-cycle",
-        "aegis-verify-cycle-custody", "aegis-darwin", "aegis-firewall",
+        "aegis-verify-cycle-custody", "aegis-darwin", "aegis-firewall", "aegis-singularity",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-singularity":
+            from .aegis_singularity import review_singularity
+
+            raw = canonical_json(review_singularity(
+                policy=args.policy, policy_pin=args.policy_sha256,
+                court=args.court, court_pin=args.court_sha256,
+                measurements=args.measurements, measurements_pin=args.measurements_sha256,
+                as_of=datetime.fromisoformat(args.as_of),
+            ))
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 1
         if args.command == "aegis-firewall":
             from .aegis_cycle import Source
             from .aegis_firewall import review_firewall
