@@ -1,6 +1,6 @@
 """Aegis: bounded, offline shadow competition on a pinned daily tape.
 
-Simulated close-to-close exposures, not observed fills or causal alpha.
+Simulated open-to-close exposures, not observed fills or causal alpha.
 No execution imports, credentials, dynamic strategy code or promotion authority.
 """
 from __future__ import annotations
@@ -10,8 +10,9 @@ import math
 import random
 import statistics
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from .confidence_sequence import anytime_bounded_mean_confidence_sequence
 from .execution_meta_labels import _bounded_bytes, _fields, _hex, _stamp, _text, _unique_json
@@ -32,7 +33,7 @@ def _number(v: object, lo: float, hi: float) -> float:
     return n
 
 
-def _pin(path: Path, pin: str, limit: int) -> dict:
+def _pin(path: Path, pin: str, limit: int) -> dict[str, Any]:
     raw = _bounded_bytes(path, limit)
     if hashlib.sha256(raw).hexdigest() != pin:
         raise ValueError("aegis artifact pin mismatch")
@@ -77,6 +78,8 @@ def load_plan(path: Path, pin: str) -> Plan:
     registered = _stamp(d["registered"])
     revision = _text(d["reference_revision"])
     _hex(revision, 20)
+    if not isinstance(d["sessions"], list) or len(d["sessions"]) > _MAX_SESSIONS:
+        raise ValueError("aegis session roster bound")
     sessions = tuple(date.fromisoformat(_text(v)) for v in d["sessions"])
     if not 1 <= len(sessions) <= _MAX_SESSIONS or sessions != tuple(sorted(set(sessions))):
         raise ValueError("aegis session roster")
@@ -85,8 +88,6 @@ def load_plan(path: Path, pin: str) -> Plan:
         if hours is None or registered >= hours[0]:
             raise ValueError("aegis plan must precede all sessions")
     # No selective calendar omission inside the fixed evaluation window.
-    from datetime import timedelta
-
     if (sessions[-1]-sessions[0]).days > 400:
         raise ValueError("aegis calendar span")
     expected = tuple(
@@ -124,6 +125,8 @@ def load_plan(path: Path, pin: str) -> Plan:
     if any(a.ablation_of is not None and
            (a.ablation_of not in names or a.ablation_of == a.name) for a in arms):
         raise ValueError("aegis ablation parent")
+    if not isinstance(d["stress_multipliers"], list) or len(d["stress_multipliers"]) > 8:
+        raise ValueError("aegis stress grid bound")
     stress = tuple(_number(v, 1, 20) for v in d["stress_multipliers"])
     if not 2 <= len(stress) <= 8 or stress != tuple(sorted(set(stress))) or stress[0] != 1:
         raise ValueError("aegis stress grid")
@@ -271,7 +274,7 @@ def evaluate(plan: Plan, tape: dict[date, TapeRow], tape_pin: str, as_of: dateti
         panels[arm.name] = tuple(rows)
     results = []
     # One family includes all non-reference comparisons; no selection-based refund.
-    alpha = plan.alpha/max(1, len(plan.arms)-1)
+    alpha = plan.alpha/len(plan.arms)
     for arm in plan.arms:
         rows = panels[arm.name]
         comparator = arm.ablation_of or reference.name

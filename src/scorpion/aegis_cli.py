@@ -9,20 +9,43 @@ from .provenance import canonical_json
 
 
 def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    arena = sub.add_parser("aegis-arena")
-    for name in ("plan", "tape", "out"):
-        arena.add_argument("--"+name, type=Path, required=True)
-    for name in ("plan-sha256", "tape-sha256", "as-of"):
-        arena.add_argument("--"+name, required=True)
+    for name in ("aegis-arena", "aegis-record-attempt"):
+        arena = sub.add_parser(name)
+        for field in ("plan", "tape", "out"):
+            arena.add_argument("--"+field, type=Path, required=True)
+        for field in ("plan-sha256", "tape-sha256", "as-of"):
+            arena.add_argument("--"+field, required=True)
+        if name == "aegis-record-attempt":
+            arena.add_argument("--previous-sha256", required=True)
+    search = sub.add_parser("aegis-search-attempts")
+    search.add_argument("--receipts", type=Path, nargs="+", required=True)
+    search.add_argument("--head", required=True)
+    search.add_argument("--query", default="")
 
 
 def run_aegis(args: argparse.Namespace) -> int | None:
-    if args.command != "aegis-arena":
+    if args.command not in {"aegis-arena", "aegis-record-attempt", "aegis-search-attempts"}:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-record-attempt":
+            from .aegis_evidence import record_attempt
+
+            digest = record_attempt(
+                plan=args.plan, plan_pin=args.plan_sha256, tape=args.tape,
+                tape_pin=args.tape_sha256, as_of=datetime.fromisoformat(args.as_of),
+                previous=args.previous_sha256, output=args.out,
+            )
+            print(canonical_json({"receipt_sha256": digest, "authorizes_orders": False}))
+            return 0
+        if args.command == "aegis-search-attempts":
+            from .aegis_evidence import search_attempts
+
+            matches = search_attempts(tuple(args.receipts), head=args.head, query=args.query)
+            print(canonical_json(matches))
+            return 0
         report = run_arena(args.plan, args.plan_sha256, args.tape, args.tape_sha256,
                            datetime.fromisoformat(args.as_of))
         raw = canonical_json(report)
