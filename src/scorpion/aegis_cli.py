@@ -28,7 +28,7 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     for field in ("graph-sha256", "as-of"):
         axiom.add_argument("--"+field, required=True)
     axiom.add_argument("--before")
-    for name in ("aegis-court", "aegis-hydra"):
+    for name in ("aegis-court", "aegis-hydra", "aegis-parallax"):
         court = sub.add_parser(name)
         for field in ("input", "out"):
             court.add_argument("--"+field, type=Path, required=True)
@@ -46,12 +46,22 @@ def run_aegis(args: argparse.Namespace) -> int | None:
     if args.command not in {
         "aegis-arena", "aegis-record-attempt", "aegis-search-attempts", "aegis-immune",
         "aegis-verify-registration", "aegis-mirage", "aegis-axiom", "aegis-court", "aegis-hydra",
+        "aegis-parallax",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-parallax":
+            from .aegis_parallax import load_parallax
+
+            raw = canonical_json(load_parallax(
+                args.input, args.input_sha256, as_of=datetime.fromisoformat(args.as_of),
+            ))
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0
         if args.command == "aegis-hydra":
             from .aegis_hydra import load_hydra
 
