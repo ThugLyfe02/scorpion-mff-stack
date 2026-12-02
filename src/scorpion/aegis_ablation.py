@@ -88,7 +88,7 @@ def plan_ablations(path: Path, pin: str) -> AblationPlan:
                  if c.name not in PROTECTED and not c.value_established)
     # Reserve coverage for joint removals rather than spending the entire budget on singletons.
     targets = debt[:min(16, (limit+1)//2)]
-    selections = [(n,) for n in targets]
+    selections: list[tuple[str, ...]] = [(n,) for n in targets]
     selections.extend((a, b) for i, a in enumerate(targets) for b in targets[i+1:])
     experiments = []
     for removed in selections[:limit]:
