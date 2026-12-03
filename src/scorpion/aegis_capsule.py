@@ -131,7 +131,7 @@ def review_capsules(
     availability = {o.case: o.available for o in outcomes}
     sequential = all(
         a.identity in availability and availability[a.identity] <= b.cutoff
-        for a, b in zip(elapsed, elapsed[1:])
+        for a, b in zip(elapsed[:-1], elapsed[1:], strict=True)
     )
     blockers = ["EXTERNAL_PRE_OUTCOME_RETENTION_REQUIRED", "SOURCE_RESOLUTION_NOT_RECONSTRUCTED"]
     if not sequential:
