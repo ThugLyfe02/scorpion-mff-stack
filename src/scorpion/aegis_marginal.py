@@ -101,10 +101,10 @@ def review_marginal(path: Path, pin: str) -> MarginalReport:
                     if type(v) is not int or not 1 <= v <= 60_000_000_000:
                         raise ValueError("marginal measurement bound")
                     values.append(v)
-                item = Observation(stratum, case, mode, order, digest,
+                observation = Observation(stratum, case, mode, order, digest,
                                    values[0], values[1], values[2])
-                observations.append(item)
-                grouped[mode].append(item)
+                observations.append(observation)
+                grouped[mode].append(observation)
         baseline = grouped["REFERENCE"]
         local: list[Summary] = []
         for mode in MODES:
