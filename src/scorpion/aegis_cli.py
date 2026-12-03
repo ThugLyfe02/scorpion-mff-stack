@@ -118,6 +118,11 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     screen = sub.add_parser("aegis-arena-screen")
     screen.add_argument("--candidates", type=int, default=10000)
     screen.add_argument("--out", type=Path, required=True)
+    hyperion = sub.add_parser("aegis-hyperion")
+    hyperion.add_argument("--core-samples", type=int, default=5000)
+    hyperion.add_argument("--durable-samples", type=int, default=128)
+    hyperion.add_argument("--candidates", type=int, default=2000)
+    hyperion.add_argument("--out", type=Path, required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -134,20 +139,40 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-resource-frontier", "aegis-dispatch-lab", "aegis-factorial",
         "aegis-marginal-resource", "aegis-verify-measurement", "aegis-complexity-review",
         "aegis-capsules", "aegis-institutional-lab", "aegis-nemesis",
-        "aegis-unified-qualification", "aegis-arena-screen",
+        "aegis-unified-qualification", "aegis-arena-screen", "aegis-hyperion",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-hyperion":
+            from .aegis_hyperion import run_hyperion
+
+            contention = run_hyperion(args.core_samples, args.durable_samples, args.candidates)
+            publish_private_artifact(args.out, canonical_json(contention).encode())
+            print(canonical_json({
+                "baseline_core": contention.baseline_core, "loaded_core": contention.loaded_core,
+                "baseline_durable": contention.baseline_durable,
+                "loaded_durable": contention.loaded_durable,
+                "behavioral_agreement": contention.behavioral_agreement,
+                "blockers": contention.blockers,
+            }))
+            return 0 if contention.behavioral_agreement else 1
         if args.command == "aegis-arena-screen":
             from .aegis_screen import benchmark_screen
 
             screening = benchmark_screen(args.candidates)
             raw = canonical_json(screening)
             publish_private_artifact(args.out, raw.encode())
-            print(screening.report_sha256)
+            print(canonical_json({
+                "slots": screening.slots, "cpu_ns": screening.cpu_ns, "wall_ns": screening.wall_ns,
+                "slots_per_second": screening.slots_per_second,
+                "reference_agreement": screening.reference_agreement,
+                "distinct_behaviors": screening.screen.distinct_behaviors,
+                "shortlist": screening.screen.shortlist, "status": screening.screen.status,
+                "report_sha256": screening.report_sha256,
+            }))
             return 0 if screening.reference_agreement else 1
         if args.command == "aegis-unified-qualification":
             from .aegis_unified import review_unified
