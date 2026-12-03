@@ -121,7 +121,7 @@ def screen(arms: tuple[Arm, ...], tape: tuple[TapeRow | None, ...], *,
     ranked = sorted((v for v in rows if not v.blockers),
                     key=lambda v: (-(v.stressed_mean_bps or 0), v.name))
     seen: set[str] = set()
-    selected = []
+    selected: list[str] = []
     for v in ranked:
         if v.decision_sha256 not in seen and len(selected) < shortlist_limit:
             selected.append(v.name)
