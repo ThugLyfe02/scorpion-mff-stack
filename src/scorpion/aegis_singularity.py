@@ -137,6 +137,8 @@ def review_singularity(
         fraction = 1-statistics.fmean(v.candidate_cpu_ns for v in pairs.values())/(
             statistics.fmean(v.incumbent_cpu_ns for v in pairs.values())
         )
+        if not result.sequential_chronology_supported:
+            blockers.add("OVERLAPPING_OR_UNRESOLVED_CASES")
         if score.paired_gain_lower <= -margin:
             blockers.add("NONINFERIORITY_UNESTABLISHED")
         if p99_a is None or p99_b is None or p99_b > min(p99_a, ceiling):

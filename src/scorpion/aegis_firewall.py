@@ -76,8 +76,11 @@ def review_firewall(
         gate("PREDICTION", ["COMPLETE_MATCHED_ROSTER_REQUIRED"], missing=True)
         gate("CALIBRATION", ["COMPLETE_MATCHED_ROSTER_REQUIRED"], missing=True)
     else:
-        gate("PREDICTION", ["PAIRED_GAIN_NOT_ESTABLISHED"]
-             if score.paired_gain_lower <= gain else [])
+        if not cycle.court.sequential_chronology_supported:
+            gate("PREDICTION", ["OVERLAPPING_OR_UNRESOLVED_CASES"], missing=True)
+        else:
+            gate("PREDICTION", ["PAIRED_GAIN_NOT_ESTABLISHED"]
+                 if score.paired_gain_lower <= gain else [])
         gate("CALIBRATION", ["CONFIDENT_ERROR_LIMIT"]
              if score.confident_errors/score.scored_cases > error else [])
     if validator is None or validator.cases < minimum:

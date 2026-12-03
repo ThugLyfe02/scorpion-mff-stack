@@ -43,7 +43,8 @@ def test_singularity_refuses_incomplete_and_mismatched_measurements(tmp_path):
     args = dict(policy=policy, policy_pin=pp, court=court, court_pin=cp, as_of=now)
     report = review_singularity(**args, measurements=measurements, measurements_pin=mp)
     assert report.cpu_saving_fraction == 0.5 and report.candidate_p99_ns == 500
-    assert "NONINFERIORITY_UNESTABLISHED" not in report.blockers
+    assert "NONINFERIORITY_UNESTABLISHED" in report.blockers
+    assert "OVERLAPPING_OR_UNRESOLVED_CASES" in report.blockers
     assert report.status == "WITHHELD" and not report.authorizes_promotion
     data["pairs"] = rows[:-1]
     measurements, mp = put("partial", data)

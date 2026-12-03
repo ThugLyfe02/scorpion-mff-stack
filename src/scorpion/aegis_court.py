@@ -69,6 +69,7 @@ class CourtReport:
     authorizes_orders: bool = False
     authorizes_promotion: bool = False
     verifies_blind_holdout: bool = False
+    sequential_chronology_supported: bool = False
 
 
 def evaluate_court(
@@ -104,6 +105,13 @@ def evaluate_court(
         truth[o.case] = o.value
     elapsed = tuple(sorted((c for c in cases if c.resolves <= as_of),
                            key=lambda c: (c.resolves, c.identity)))
+    # Conservative filtration: each earlier outcome must be available before the
+    # next case cutoff. Overlap cannot create artificial effective sample size.
+    available = {o.case: o.available for o in outcomes}
+    sequential = bool(elapsed) and all(
+        a.identity in available and available[a.identity] <= b.cutoff
+        for a, b in zip(elapsed[:-1], elapsed[1:], strict=True)
+    )
     scores = []
     for agent in sorted(agents):
         intervals = []
@@ -132,16 +140,18 @@ def evaluate_court(
         lo = math.fsum(v[0] for v in intervals)/n if n else 0.0
         hi = math.fsum(v[1] for v in intervals)/n if n else 1.0
         status = "REVIEW_REQUIRED"
-        if scored != n or not n:
+        if scored != n or not n or any((reference, c.identity) not in preds for c in elapsed):
             status = "INCOMPLETE"
         scores.append(Score(agent, len(truth), scored, n-scored, lo, hi,
-                            bound.lower_bound, bound.upper_bound, errors, status))
+                            bound.lower_bound if sequential else -1.0,
+                            bound.upper_bound if sequential else 1.0, errors, status))
     roster = stable_hash((tuple(sorted(cases, key=lambda c: c.identity)),
                           tuple(sorted(agents)), reference, alpha))
     evidence = stable_hash((tuple(sorted(forecasts, key=lambda f: (f.agent, f.case))),
                             tuple(sorted(outcomes, key=lambda o: o.case))))
     material = (roster, evidence, tuple(scores), as_of)
-    return CourtReport(*material, stable_hash(("calibration-court-v1", material)))
+    return CourtReport(*material, stable_hash(("calibration-court-v2", material, sequential)),
+                       sequential_chronology_supported=sequential)
 
 
 def load_court(path: Path, pin: str, *, as_of: datetime) -> CourtReport:
