@@ -104,6 +104,12 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     debt.add_argument("--maximum-extra-peak-bytes", type=int, required=True)
     debt.add_argument("--minimum-cpu-saving", type=float, required=True)
     debt.add_argument("--out", type=Path, required=True)
+    capsule = sub.add_parser("aegis-capsules")
+    for field in ("plan", "evidence", "trust"):
+        capsule.add_argument("--"+field, type=Path, required=True)
+        capsule.add_argument("--"+field+"-sha256", required=True)
+    capsule.add_argument("--as-of", required=True)
+    capsule.add_argument("--out", type=Path, required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -119,12 +125,23 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-compression-lab", "aegis-compression-atlas", "aegis-ablation-plan",
         "aegis-resource-frontier", "aegis-dispatch-lab", "aegis-factorial",
         "aegis-marginal-resource", "aegis-verify-measurement", "aegis-complexity-review",
+        "aegis-capsules",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-capsules":
+            from .aegis_capsule import review_capsules
+
+            raw = canonical_json(review_capsules(
+                args.plan, args.plan_sha256, args.evidence, args.evidence_sha256,
+                args.trust, args.trust_sha256, as_of=datetime.fromisoformat(args.as_of),
+            ))
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0
         if args.command == "aegis-verify-measurement":
             from .aegis_measurement import verify_measurement
 
