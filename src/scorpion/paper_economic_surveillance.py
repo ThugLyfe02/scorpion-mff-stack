@@ -56,6 +56,7 @@ def economic_intervals(
     cohort: VerifiedPaperCohort, *, cohort_inputs: Path, trust_path: Path,
     index_path: Path | None, clip: float,
     prior_costs: tuple[tuple[date, PaperExecutionCostReport], ...] = (),
+    shared_economic_identities: set[str] | None = None,
 ) -> tuple[tuple[date, tuple[float, float], str], ...]:
     """Use net account cash change only for complete, flat, signed sessions.
 
@@ -131,18 +132,30 @@ def economic_intervals(
             or report.account_ref != cost.account_ref or report.session_date != day
         ):
             raise ValueError("economic account or evidence identity mismatch")
+        def claim_shared(kind: str, identity: str) -> None:
+            if shared_economic_identities is not None:
+                from .provenance import stable_hash
+
+                key = stable_hash((kind, identity))
+                if key in shared_economic_identities:
+                    raise ValueError("economic cross-arm identity reuse")
+                shared_economic_identities.add(key)
+
         for digest in (report.round_trip_export_sha256, report.round_trip_source_sha256):
             if digest in seen_artifacts:
                 raise ValueError("economic artifact reuse")
             seen_artifacts.add(digest)
+            claim_shared("artifact", digest)
         for order in exit_orders:
             if order.venue_order_id in seen_orders:
                 raise ValueError("economic order reuse")
             seen_orders.add(order.venue_order_id)
+            claim_shared("order", order.venue_order_id)
             for fill_id, *_ in order.fills:
                 if fill_id in seen_fills:
                     raise ValueError("economic fill reuse")
                 seen_fills.add(fill_id)
+                claim_shared("fill", fill_id)
         if fee_blockers:
             results.append((day, (-clip, clip), "INCONSISTENT_OR_MISSING_ENTRY_FEES"))
             continue

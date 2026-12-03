@@ -8,6 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Context, Decimal, InvalidOperation, localcontext
 from pathlib import Path
 
+from .confidence_sequence import BoundedMeanConfidenceSequence
 from .execution_attribution import PaperExecutionCostReport, PaperRouteCost, _load_cost_policy
 from .execution_meta_labels import (
     _bounded_bytes,
@@ -91,6 +92,7 @@ class StudyArm:
     cost_horizon: int
     mark_max_age_ms: int
     outcome_horizon: int
+    economic_index: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +112,7 @@ class ProspectiveStudy:
     adverse_session_alternative_rate: float
     upstream_source_id: str
     roster_paths: tuple[tuple[date, Path, Path, Path], ...]
+    economic_margin_bps: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +156,16 @@ class PairedEntryAssessment:
 
 
 @dataclass(frozen=True, slots=True)
+class PairedEconomicAssessment:
+    sessions: tuple[tuple[date, tuple[float, float], str, str], ...]
+    complete_sessions: int
+    bound: BoundedMeanConfidenceSequence
+    margin_bps: float
+    blockers: tuple[str, ...]
+    estimand: str = "PAIRED_CLIPPED_NET_PAPER_ACCOUNT_RETURN_DIFFERENCE"
+
+
+@dataclass(frozen=True, slots=True)
 class PaperQualificationDossier:
     study_sha256: str
     root_sha256: str
@@ -173,6 +186,7 @@ class PaperQualificationDossier:
     authorizes_promotion: bool = False
     authorizes_live_orders: bool = False
     certifies_round_trip_profitability: bool = False
+    paired_economic: PairedEconomicAssessment | None = None
 
 
 def _pin(path: Path, digest: str, *, limit: int = 65536) -> bytes:
@@ -232,11 +246,12 @@ def _input_arms(path: Path) -> dict[str, dict[str, Path]]:
     for row in rows:
         if not isinstance(row, dict):
             raise PaperQualificationError("study_input_arm_invalid")
-        _fields(row, fields | {"arm"})
+        arm_fields = fields | ({"economic_index"} if "economic_index" in row else set())
+        _fields(row, arm_fields | {"arm"})
         arm = _text(row["arm"])
         if arm in result:
             raise PaperQualificationError("study_input_duplicate_arm")
-        result[arm] = {key: path.parent / _text(row[key]) for key in fields}
+        result[arm] = {key: path.parent / _text(row[key]) for key in arm_fields}
     return result
 
 
@@ -345,21 +360,24 @@ def _arm(
         files["cohort"], files["trust"], files["cost_policy"], files["sessions"],
         cohort, trust.account_ref, trust.source_id, trust.rules_sha256,
         cost.market_source_id, cost.horizon_seconds, cost.max_mark_age_ms,
-        trust.horizon_seconds,
+        trust.horizon_seconds, files.get("economic_index"),
     )
 
 
 def _study(path: Path, digest: str, inputs: Path, root: _Root) -> ProspectiveStudy:
     data = _unique_json(_pin(path, digest))
-    _fields(data, {
+    fields = {
         "schema", "authority", "family_id", "kind", "registered_ts_utc", "alpha_units",
         "embargo_seconds", "minimum_improvement_bps", "maximum_challenger_cost_bps",
         "soak_sessions", "arms", "adverse_session_null_rate", "adverse_session_alternative_rate",
         "upstream_source_id",
-    })
+    }
+    if data.get("kind") == "PAIRED_ECONOMIC_TRIAL":
+        fields.add("economic_margin_bps")
+    _fields(data, fields)
     if (
         data["schema"] != "scorpion.prospective-study.v1" or data["authority"] != "RESEARCH_ONLY"
-        or data["kind"] not in ("COHORT", "PAIRED_ENTRY_TRIAL")
+        or data["kind"] not in ("COHORT", "PAIRED_ENTRY_TRIAL", "PAIRED_ECONOMIC_TRIAL")
     ):
         raise PaperQualificationError("study_scope")
     kind = _text(data["kind"])
@@ -385,7 +403,7 @@ def _study(path: Path, digest: str, inputs: Path, root: _Root) -> ProspectiveStu
         for arm in arms
     ):
         raise PaperQualificationError("study_cohort_alpha_or_family_mismatch")
-    if kind == "PAIRED_ENTRY_TRIAL":
+    if kind != "COHORT":
         left, right = arms
         if (
             left.account == right.account or left.source != right.source
@@ -397,6 +415,11 @@ def _study(path: Path, digest: str, inputs: Path, root: _Root) -> ProspectiveStu
                        cost_policy_sha256=first.cost_policy_sha256) != first
         ):
             raise PaperQualificationError("paired_arm_protocol_mismatch")
+    margin = None
+    if kind == "PAIRED_ECONOMIC_TRIAL":
+        margin = _number(data["economic_margin_bps"], minimum=0, maximum=first.clip_bps)
+    elif any(arm.economic_index is not None for arm in arms):
+        raise PaperQualificationError("unexpected_economic_index")
     improvement = _number(data["minimum_improvement_bps"], minimum=0, maximum=first.clip_bps)
     max_cost = _number(data["maximum_challenger_cost_bps"], minimum=0, maximum=1e9)
     soak = _count(data["soak_sessions"])
@@ -407,14 +430,14 @@ def _study(path: Path, digest: str, inputs: Path, root: _Root) -> ProspectiveStu
     if alternative <= null:
         raise PaperQualificationError("invalid_degradation_alternative")
     upstream = _text(data["upstream_source_id"])
-    if kind == "PAIRED_ENTRY_TRIAL" and upstream in {
+    if kind != "COHORT" and upstream in {
         arm.source for arm in arms
     }.union(arm.market_source for arm in arms):
         raise PaperQualificationError("upstream_roster_source_not_independent")
-    roster_paths = _roster_input_paths(inputs, first.sessions, paired=kind == "PAIRED_ENTRY_TRIAL")
+    roster_paths = _roster_input_paths(inputs, first.sessions, paired=kind != "COHORT")
     return ProspectiveStudy(
         digest, family_id, kind, registered, units, embargo, first.sessions, arms,
-        improvement, max_cost, soak, null, alternative, upstream, roster_paths,
+        improvement, max_cost, soak, null, alternative, upstream, roster_paths, margin,
     )
 
 
@@ -877,6 +900,57 @@ def _degradation(
     )
 
 
+def _economic_pair(
+    study: ProspectiveStudy, left: VerifiedPaperCohort, right: VerifiedPaperCohort,
+    matched: PairedEntryAssessment, identities: set[str],
+) -> PairedEconomicAssessment:
+    from .confidence_sequence import anytime_bounded_mean_confidence_sequence
+    from .paper_economic_surveillance import economic_intervals
+
+    assert study.economic_margin_bps is not None
+    clip = left.policy.clip_bps
+    shared: set[str] = set()
+    a, b = study.arms
+    first = economic_intervals(
+        left, cohort_inputs=a.inputs_path, trust_path=a.trust_path,
+        index_path=a.economic_index, clip=clip, prior_costs=right.costs,
+        shared_economic_identities=shared,
+    )
+    second = economic_intervals(
+        right, cohort_inputs=b.inputs_path, trust_path=b.trust_path,
+        index_path=b.economic_index, clip=clip, prior_costs=left.costs,
+        shared_economic_identities=shared,
+    )
+    if identities.intersection(shared):
+        raise PaperQualificationError("economic_evidence_identity_reuse")
+    identities.update(shared)
+    rows = []
+    complete = 0
+    for x, y, match in zip(first, second, matched.sessions, strict=True):
+        day, (lo_a, hi_a), id_a = x
+        day_b, (lo_b, hi_b), id_b = y
+        if day != day_b or day != match.session_date:
+            raise PaperQualificationError("economic_calendar_mismatch")
+        if match.status not in ("COVERED_COMPLETE", "COVERED_EMPTY"):
+            interval = (-2*clip, 2*clip)
+        else:
+            interval = (lo_b-hi_a, hi_b-lo_a)
+            complete += int(lo_a == hi_a and lo_b == hi_b)
+        rows.append((day, interval, id_a, id_b))
+    bound = anytime_bounded_mean_confidence_sequence(
+        [row[1] for row in rows], lower=-2*clip, upper=2*clip,
+        alpha=study.alpha_units/1_000_000_000,
+    )
+    blockers = []
+    if complete != len(study.sessions) or complete < left.policy.minimum_sessions:
+        blockers.append("economic_complete_matched_horizon_required")
+    if bound.lower_bound <= -study.economic_margin_bps:
+        blockers.append("economic_noninferiority_unestablished")
+    # Clipping changes the estimand; no live or causal profitability claim.
+    return PairedEconomicAssessment(tuple(rows), complete, bound,
+                                    study.economic_margin_bps, tuple(blockers))
+
+
 def _dossier(
     root: _Root, study: ProspectiveStudy, reservation: ProspectiveReservation, as_of: datetime,
 ) -> PaperQualificationDossier:
@@ -900,6 +974,7 @@ def _dossier(
     if as_of < close:
         blockers.append("prospective_horizon_not_finished")
     paired = None
+    economic = None
     if study.kind == "COHORT":
         report = cohorts[0].report
         if (
@@ -911,11 +986,17 @@ def _dossier(
             blockers.append("cohort_research_support_incomplete")
     else:
         paired = _paired(root, study, cohorts[0], cohorts[1], as_of)
-        blockers.extend(paired.blockers)
+        if study.kind == "PAIRED_ECONOMIC_TRIAL":
+            economic = _economic_pair(study, cohorts[0], cohorts[1], paired, identity_set)
+            blockers.extend(economic.blockers)
+        else:
+            blockers.extend(paired.blockers)
         identity_set.update(stable_hash(("artifact", digest))
                             for _, source, export in paired.upstream_rosters
                             for digest in (source, export))
         identity_set.update(paired.upstream_revision_keys)
+    if economic is not None:
+        paired = None
     identities = tuple(sorted(identity_set))
     if training.intersection(identities):
         raise PaperQualificationError("training_evaluation_artifact_overlap")
@@ -928,11 +1009,13 @@ def _dossier(
         "arms": tuple((name, report.report_sha256) for name, report in arm_reports),
         "paired": paired, "evidence_identities": identities, "blockers": final_blockers,
     }
+    if economic is not None:
+        material["economic"] = economic
     return PaperQualificationDossier(
         study.digest, root.digest, reservation.record_hash, reservation.ledger_chain_hash,
         study.family_id, study.kind, as_of, study.alpha_units, arm_reports, paired, identities,
         final_blockers, "NOT_QUALIFIED" if final_blockers else "READY_FOR_INDEPENDENT_PAPER_REVIEW",
-        stable_hash(material),
+        stable_hash(material), paired_economic=economic,
     )
 
 
