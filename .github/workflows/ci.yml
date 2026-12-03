@@ -34,6 +34,8 @@ jobs:
         run: |
           python -m scorpion aegis-mirage --out aegis-mirage-report.json
           python -m scorpion aegis-foundry --out aegis-foundry-report.json
+      - name: Rehearse institutional research controls
+        run: python -m scorpion aegis-institutional-lab --out aegis-institutional-report.json
       - name: Measure exact decision compression offline
         run: python -m scorpion aegis-compression-lab --out aegis-compression-report.json
       - name: Measure compression across favorable and unfavorable workloads
@@ -56,5 +58,6 @@ jobs:
             aegis-compression-report.json
             aegis-atlas-report.json
             aegis-dispatch-report.json
+            aegis-institutional-report.json
           if-no-files-found: ignore
           retention-days: 30

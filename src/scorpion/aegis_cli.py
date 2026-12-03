@@ -44,7 +44,7 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
             omega.add_argument("--"+field, type=Path, required=True)
         for field in ("input-sha256", "graph-sha256", "as-of"):
             omega.add_argument("--"+field, required=True)
-    for name in ("aegis-mirage", "aegis-foundry"):
+    for name in ("aegis-mirage", "aegis-foundry", "aegis-institutional-lab"):
         rehearsal = sub.add_parser(name)
         rehearsal.add_argument("--out", type=Path, required=True)
     for name in ("aegis-review-cycle", "aegis-verify-cycle-custody", "aegis-firewall"):
@@ -125,13 +125,21 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-compression-lab", "aegis-compression-atlas", "aegis-ablation-plan",
         "aegis-resource-frontier", "aegis-dispatch-lab", "aegis-factorial",
         "aegis-marginal-resource", "aegis-verify-measurement", "aegis-complexity-review",
-        "aegis-capsules",
+        "aegis-capsules", "aegis-institutional-lab",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-institutional-lab":
+            from .aegis_institutional import run_institutional_lab
+
+            lab = run_institutional_lab()
+            raw = canonical_json(lab)
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0 if lab.passed else 1
         if args.command == "aegis-capsules":
             from .aegis_capsule import review_capsules
 
