@@ -60,6 +60,7 @@ def test_review_cycle_rebuilds_inputs_and_withholds_on_validator_failure(tmp_pat
     assert "INCUMBENT_VALIDATOR_FAILURE" in result.blockers
     assert "INCOMPLETE_FORECAST_EVIDENCE" in result.blockers
     assert not result.authorizes_orders and not result.authorizes_compute_spend
+    assert result.institutional.passed and result.nemesis.passed
     assert result == review_cycle(**inputs)
     with pytest.raises(ValueError, match="pin mismatch"):
         review_cycle(**(inputs | {"graph": Source(Path(graph.path), "0"*64)}))

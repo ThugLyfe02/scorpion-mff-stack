@@ -13,7 +13,9 @@ from .aegis_court import CourtReport, load_court
 from .aegis_foundry import FoundryReport, run_foundry
 from .aegis_ghost import GhostReport, assess_continuity
 from .aegis_hydra import HydraReport, load_hydra
+from .aegis_institutional import InstitutionalReport, run_institutional_lab
 from .aegis_mirage import MirageReport, run_mirage
+from .aegis_nemesis import NemesisReport, run_nemesis
 from .aegis_omega import OmegaReport, load_omega
 from .aegis_science import _aware, _digest
 from .provenance import stable_hash
@@ -38,6 +40,8 @@ class ReviewCycle:
     omega: OmegaReport
     mirage: MirageReport
     foundry: FoundryReport
+    institutional: InstitutionalReport
+    nemesis: NemesisReport
     blockers: tuple[str, ...]
     proposed_research_units: int
     status: str
@@ -68,9 +72,14 @@ def review_cycle(
     ):
         raise ValueError("ouroboros dependency snapshot mismatch")
     mirage, foundry = run_mirage(), run_foundry()
+    institutional, nemesis = run_institutional_lab(), run_nemesis()
     blockers = {"INDEPENDENT_CUSTODY_AND_AUTHORIZATION_REQUIRED",
                 "HOLDOUT_INDEPENDENCE_NOT_ESTABLISHED",
                 "EXTERNAL_PAPER_EVIDENCE_NOT_EVALUATED"}
+    if not institutional.passed:
+        blockers.add("INSTITUTIONAL_REGRESSION")
+    if not nemesis.passed:
+        blockers.add("REWARD_INTEGRITY_REGRESSION")
     if not mirage.passed:
         blockers.add("VALIDATOR_REGRESSION")
     if not foundry.passed:
@@ -85,10 +94,11 @@ def review_cycle(
     if incumbent.exact != incumbent.cases:
         blockers.add("INCUMBENT_VALIDATOR_FAILURE")
     # A proposed allocation is withheld if the research verification machinery fails.
-    withheld = not mirage.passed or not foundry.passed or incumbent.exact != incumbent.cases
+    withheld = (not mirage.passed or not foundry.passed or not institutional.passed
+                or not nemesis.passed or incumbent.exact != incumbent.cases)
     units = 0 if withheld else allocation.proposed_units
     status = "REHEARSAL_FAILED" if withheld else "REVIEW_REQUIRED"
     material = (as_of, axiom, calibration, validators, continuity, allocation,
-                mirage, foundry, tuple(sorted(blockers)), units, status)
+                mirage, foundry, institutional, nemesis, tuple(sorted(blockers)), units, status)
     pins = tuple(v.sha256 for v in (graph, court, hydra, ghost, omega))
-    return ReviewCycle(*material, stable_hash(("ouroboros-v1", pins, material)))
+    return ReviewCycle(*material, stable_hash(("ouroboros-v2", pins, material)))
