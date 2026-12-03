@@ -110,6 +110,11 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         capsule.add_argument("--"+field+"-sha256", required=True)
     capsule.add_argument("--as-of", required=True)
     capsule.add_argument("--out", type=Path, required=True)
+    unified = sub.add_parser("aegis-unified-qualification")
+    for field in ("manifest", "registry", "inputs", "out"):
+        unified.add_argument("--"+field, type=Path, required=True)
+    for field in ("manifest-sha256", "expected-chain", "as-of"):
+        unified.add_argument("--"+field, required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -126,12 +131,23 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-resource-frontier", "aegis-dispatch-lab", "aegis-factorial",
         "aegis-marginal-resource", "aegis-verify-measurement", "aegis-complexity-review",
         "aegis-capsules", "aegis-institutional-lab", "aegis-nemesis",
+        "aegis-unified-qualification",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-unified-qualification":
+            from .aegis_unified import review_unified
+
+            raw = canonical_json(review_unified(
+                args.manifest, args.manifest_sha256, registry=args.registry, inputs=args.inputs,
+                expected_chain=args.expected_chain, as_of=datetime.fromisoformat(args.as_of),
+            ))
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 1
         if args.command == "aegis-nemesis":
             from .aegis_nemesis import run_nemesis
 
