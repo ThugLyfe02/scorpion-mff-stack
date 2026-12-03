@@ -904,7 +904,6 @@ def _economic_pair(
     study: ProspectiveStudy, left: VerifiedPaperCohort, right: VerifiedPaperCohort,
     matched: PairedEntryAssessment, identities: set[str],
 ) -> PairedEconomicAssessment:
-    from .confidence_sequence import anytime_bounded_mean_confidence_sequence
     from .paper_economic_surveillance import economic_intervals
 
     assert study.economic_margin_bps is not None
@@ -924,9 +923,26 @@ def _economic_pair(
     if identities.intersection(shared):
         raise PaperQualificationError("economic_evidence_identity_reuse")
     identities.update(shared)
+    return _economic_contrasts(
+        study, left.policy, first, second, matched.sessions,
+    )
+
+
+def _economic_contrasts(
+    study: ProspectiveStudy, policy: PaperCohortPolicy,
+    first: tuple[tuple[date, tuple[float, float], str], ...],
+    second: tuple[tuple[date, tuple[float, float], str], ...],
+    matched: tuple[PairedSession, ...],
+) -> PairedEconomicAssessment:
+    from .confidence_sequence import anytime_bounded_mean_confidence_sequence
+
+    assert study.economic_margin_bps is not None
+    clip = policy.clip_bps
+    if tuple(row[0] for row in first) != study.sessions[:len(first)]:
+        raise PaperQualificationError("economic_calendar_mismatch")
     rows = []
     complete = 0
-    for x, y, match in zip(first, second, matched.sessions, strict=True):
+    for x, y, match in zip(first, second, matched, strict=True):
         day, (lo_a, hi_a), id_a = x
         day_b, (lo_b, hi_b), id_b = y
         if day != day_b or day != match.session_date:
@@ -942,10 +958,12 @@ def _economic_pair(
         alpha=study.alpha_units/1_000_000_000,
     )
     blockers = []
-    if complete != len(study.sessions) or complete < left.policy.minimum_sessions:
+    if complete != len(study.sessions) or complete < policy.minimum_sessions:
         blockers.append("economic_complete_matched_horizon_required")
     if bound.lower_bound <= -study.economic_margin_bps:
         blockers.append("economic_noninferiority_unestablished")
+    if not rows or not any(row.expected_routes for row in matched):
+        blockers.append("economic_nonempty_opportunity_roster_required")
     # Clipping changes the estimand; no live or causal profitability claim.
     return PairedEconomicAssessment(tuple(rows), complete, bound,
                                     study.economic_margin_bps, tuple(blockers))
@@ -986,15 +1004,15 @@ def _dossier(
             blockers.append("cohort_research_support_incomplete")
     else:
         paired = _paired(root, study, cohorts[0], cohorts[1], as_of)
+        identity_set.update(stable_hash(("artifact", digest))
+                            for _, source, export in paired.upstream_rosters
+                            for digest in (source, export))
+        identity_set.update(paired.upstream_revision_keys)
         if study.kind == "PAIRED_ECONOMIC_TRIAL":
             economic = _economic_pair(study, cohorts[0], cohorts[1], paired, identity_set)
             blockers.extend(economic.blockers)
         else:
             blockers.extend(paired.blockers)
-        identity_set.update(stable_hash(("artifact", digest))
-                            for _, source, export in paired.upstream_rosters
-                            for digest in (source, export))
-        identity_set.update(paired.upstream_revision_keys)
     if economic is not None:
         paired = None
     identities = tuple(sorted(identity_set))
