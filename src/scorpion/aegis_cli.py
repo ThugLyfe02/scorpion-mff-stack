@@ -90,6 +90,20 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         factorial.add_argument("--"+field, type=Path, required=True)
         factorial.add_argument("--"+field+"-sha256", required=True)
     factorial.add_argument("--out", type=Path, required=True)
+    measurement = sub.add_parser("aegis-verify-measurement")
+    for field in ("benchmark", "trust", "receipt"):
+        measurement.add_argument("--"+field, type=Path, required=True)
+        measurement.add_argument("--"+field+"-sha256", required=True)
+    measurement.add_argument("--sequence", type=int, required=True)
+    measurement.add_argument("--previous", required=True)
+    measurement.add_argument("--verify-at", required=True)
+    measurement.add_argument("--out", type=Path, required=True)
+    debt = sub.add_parser("aegis-complexity-review")
+    debt.add_argument("--input", type=Path, required=True)
+    debt.add_argument("--input-sha256", required=True)
+    debt.add_argument("--maximum-extra-peak-bytes", type=int, required=True)
+    debt.add_argument("--minimum-cpu-saving", type=float, required=True)
+    debt.add_argument("--out", type=Path, required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -104,13 +118,36 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-verify-cycle-custody", "aegis-darwin", "aegis-firewall", "aegis-singularity",
         "aegis-compression-lab", "aegis-compression-atlas", "aegis-ablation-plan",
         "aegis-resource-frontier", "aegis-dispatch-lab", "aegis-factorial",
-        "aegis-marginal-resource",
+        "aegis-marginal-resource", "aegis-verify-measurement", "aegis-complexity-review",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-verify-measurement":
+            from .aegis_measurement import verify_measurement
+
+            raw = canonical_json(verify_measurement(
+                args.benchmark, args.benchmark_sha256, args.trust, args.trust_sha256,
+                args.receipt, args.receipt_sha256, sequence=args.sequence,
+                previous=args.previous, verify_at=datetime.fromisoformat(args.verify_at),
+            ))
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0
+        if args.command == "aegis-complexity-review":
+            from .aegis_marginal import review_marginal
+            from .aegis_measurement import assess_complexity
+
+            raw = canonical_json(assess_complexity(
+                review_marginal(args.input, args.input_sha256),
+                maximum_extra_peak_bytes=args.maximum_extra_peak_bytes,
+                minimum_cpu_saving=args.minimum_cpu_saving,
+            ))
+            publish_private_artifact(args.out, raw.encode())
+            print(raw)
+            return 0
         if args.command == "aegis-marginal-resource":
             from .aegis_marginal import review_marginal
 
