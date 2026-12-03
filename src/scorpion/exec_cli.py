@@ -681,7 +681,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     assurance.add_argument("--out", type=Path)
     runtime_lab = sub.add_parser("paper-runtime-lab")
     runtime_lab.add_argument("--out", "--output", dest="out", type=Path)
+    from .aegis_cli import register_aegis, run_aegis
+
+    register_aegis(sub)
     args = parser.parse_args(argv)
+
+    aegis_result = run_aegis(args)
+    if aegis_result is not None:
+        return aegis_result
 
     checkpoint_result = dispatch_checkpoint_command(args)
     if checkpoint_result is not None:
