@@ -38,6 +38,8 @@ jobs:
         run: python -m scorpion aegis-institutional-lab --out aegis-institutional-report.json
       - name: Challenge institutional reward and evidence integrity
         run: python -m scorpion aegis-nemesis --out aegis-nemesis-report.json
+      - name: Screen ten thousand strategies offline
+        run: python -m scorpion aegis-arena-screen --out aegis-screen-report.json
       - name: Measure exact decision compression offline
         run: python -m scorpion aegis-compression-lab --out aegis-compression-report.json
       - name: Measure compression across favorable and unfavorable workloads
@@ -62,5 +64,6 @@ jobs:
             aegis-dispatch-report.json
             aegis-institutional-report.json
             aegis-nemesis-report.json
+            aegis-screen-report.json
           if-no-files-found: ignore
           retention-days: 30

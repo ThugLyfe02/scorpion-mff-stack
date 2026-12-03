@@ -115,6 +115,9 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
         unified.add_argument("--"+field, type=Path, required=True)
     for field in ("manifest-sha256", "expected-chain", "as-of"):
         unified.add_argument("--"+field, required=True)
+    screen = sub.add_parser("aegis-arena-screen")
+    screen.add_argument("--candidates", type=int, default=10000)
+    screen.add_argument("--out", type=Path, required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -131,13 +134,21 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-resource-frontier", "aegis-dispatch-lab", "aegis-factorial",
         "aegis-marginal-resource", "aegis-verify-measurement", "aegis-complexity-review",
         "aegis-capsules", "aegis-institutional-lab", "aegis-nemesis",
-        "aegis-unified-qualification",
+        "aegis-unified-qualification", "aegis-arena-screen",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-arena-screen":
+            from .aegis_screen import benchmark_screen
+
+            screening = benchmark_screen(args.candidates)
+            raw = canonical_json(screening)
+            publish_private_artifact(args.out, raw.encode())
+            print(screening.report_sha256)
+            return 0 if screening.reference_agreement else 1
         if args.command == "aegis-unified-qualification":
             from .aegis_unified import review_unified
 
