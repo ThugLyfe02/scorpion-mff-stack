@@ -88,7 +88,9 @@ def _phase(root: Path, mode: str, core_count: int, durable_count: int) -> Phase:
     db = root / "benchmark.db"
     store = Store(db)
     pipe = Pipeline(store, allowed_author_ids=frozenset({"benchmark-author"}))
-    receipt, durable = asyncio.run(_run_full_path(store, pipe, _full_path_corpus(durable_count, stamp)))
+    receipt, durable = asyncio.run(
+        _run_full_path(store, pipe, _full_path_corpus(durable_count, stamp)),
+    )
     order = inspect_processing_order(db)
     journal, sync = _sqlite_modes(db)
     valid = (order.complete and order.raw_count == order.receipt_ordered_count
@@ -160,6 +162,7 @@ def run_hyperion(core_count: int = 5000, durable_count: int = 128,
             root.mkdir()
             phases.append(_loaded(root, core_count, durable_count, candidates)
                           if mode == "ARENA_LOAD" else _phase(root, mode, core_count, durable_count))
+
     def aggregate(mode: str, field: str) -> Tail:
         values: list[int] = []
         for phase in phases:
