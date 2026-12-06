@@ -105,11 +105,14 @@ def audit_archive(path: Path, pin: str) -> ArchiveAudit:
     with _verified_zip(path, pin) as archive:
         for item in sorted(archive.infolist(), key=lambda v: v.filename):
             with archive.open(item) as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                hasher = hashlib.sha256()
+                for chunk in iter(lambda: stream.read(1024*1024), b""):
+                    hasher.update(chunk)
+                digest = hasher.hexdigest()
             members.append(ArchiveMember(item.filename, digest, item.file_size))
             if item.filename not in _CALL_FILES:
                 continue
-            hashes = []
+            hashes: list[str] = []
             minutes = 0
             with archive.open(item) as source, io.TextIOWrapper(
                 source, encoding="utf-8-sig", newline="",
