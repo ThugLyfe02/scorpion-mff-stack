@@ -123,6 +123,16 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     hyperion.add_argument("--durable-samples", type=int, default=128)
     hyperion.add_argument("--candidates", type=int, default=2000)
     hyperion.add_argument("--out", type=Path, required=True)
+    for name in ("aegis-archive-audit", "aegis-historical-screen"):
+        historical = sub.add_parser(name)
+        historical.add_argument("--archive", type=Path, required=True)
+        historical.add_argument("--archive-sha256", required=True)
+        historical.add_argument("--out", type=Path, required=True)
+        if name == "aegis-historical-screen":
+            for field in ("symbol", "start", "end"):
+                historical.add_argument("--"+field, required=True)
+            historical.add_argument("--assumed-spread-bps", type=float, required=True)
+            historical.add_argument("--candidates", type=int, default=10000)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -140,12 +150,39 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-marginal-resource", "aegis-verify-measurement", "aegis-complexity-review",
         "aegis-capsules", "aegis-institutional-lab", "aegis-nemesis",
         "aegis-unified-qualification", "aegis-arena-screen", "aegis-hyperion",
+        "aegis-archive-audit", "aegis-historical-screen",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-archive-audit":
+            from .aegis_history import audit_archive
+
+            audit = audit_archive(args.archive, args.archive_sha256)
+            publish_private_artifact(args.out, canonical_json(audit).encode())
+            print(canonical_json({"report_sha256": audit.report_sha256,
+                                  "members": len(audit.members),
+                                  "call_rows": sum(c.rows for c in audit.calls),
+                                  "holdout_eligible": audit.holdout_eligible}))
+            return 0
+        if args.command == "aegis-historical-screen":
+            from datetime import date
+
+            from .aegis_history import historical_screen
+
+            result = historical_screen(
+                args.archive, args.archive_sha256, args.symbol,
+                date.fromisoformat(args.start), date.fromisoformat(args.end),
+                assumed_spread_bps=args.assumed_spread_bps, candidates=args.candidates,
+            )
+            publish_private_artifact(args.out, canonical_json(result).encode())
+            print(canonical_json({"report_sha256": result.report_sha256,
+                                  "complete_sessions": result.complete_sessions,
+                                  "status": result.screening.status,
+                                  "blockers": result.blockers}))
+            return 0 if result.screening.status == "ABSTAIN" else 1
         if args.command == "aegis-hyperion":
             from .aegis_hyperion import run_hyperion
 
