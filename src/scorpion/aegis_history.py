@@ -9,8 +9,10 @@ import csv
 import hashlib
 import io
 import math
+import os
 import re
 import stat
+import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -38,15 +40,25 @@ _MINUTE = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:00(?:\.0{1,9})?Z")
 def _verified_zip(path: Path, pin: str) -> Iterator[ZipFile]:
     if not re.fullmatch(r"[0-9a-f]{64}", pin):
         raise ValueError("archive pin format")
-    with path.open("rb") as raw:
-        raw.seek(0, 2)
-        if not 0 < raw.tell() <= 128*1024*1024:
+    # Hash exactly the private snapshot subsequently parsed, not a mutable source.
+    limit = 128*1024*1024
+    with path.open("rb") as raw, tempfile.TemporaryFile(mode="w+b") as snapshot:
+        if not stat.S_ISREG(os.fstat(raw.fileno()).st_mode):
+            raise ValueError("archive must be a regular file")
+        size = 0
+        hasher = hashlib.sha256()
+        while chunk := raw.read(1024*1024):
+            size += len(chunk)
+            if size > limit:
+                raise ValueError("compressed archive size bound")
+            hasher.update(chunk)
+            snapshot.write(chunk)
+        if not size:
             raise ValueError("compressed archive size bound")
-        raw.seek(0)
-        if hashlib.file_digest(raw, "sha256").hexdigest() != pin:
+        if hasher.hexdigest() != pin:
             raise ValueError("archive pin mismatch")
-        raw.seek(0)
-        with ZipFile(raw) as archive:
+        snapshot.seek(0)
+        with ZipFile(snapshot) as archive:
             infos = archive.infolist()
             if not 1 <= len(infos) <= 10000:
                 raise ValueError("archive member count")
