@@ -7,11 +7,13 @@ a passing test suite, a signed packet, or a historical screening result.
 ## Stage A — historical development admission
 
 On the private licensed-data host, record independently retained SHA-256 pins.
-Run the corpus audit (repeat --source for each archive, maximum eight):
+Run the corpus audit (repeat --source for each archive, maximum 32):
 
     python -m scorpion aegis-corpus-audit --source /private/archive.zip PIN --out /private/historical-corpus.json
 
 The verifier parses a bounded private snapshot of exactly the pinned ZIP bytes.
+The 31-file December handoff fits the roster bound; archive/member byte bounds
+still apply, and any rejected source must be recorded rather than silently skipped.
 Exact duplicate records and changed member paths are diagnostic, not message
 identity or verified call revisions. Retain the original licensed files and
 output privately. CSV/Parquet equivalence, contract definitions, event/receipt
