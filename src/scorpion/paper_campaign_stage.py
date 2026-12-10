@@ -87,7 +87,7 @@ def verify_stage(
         if hashlib.sha256(raw).hexdigest() != pin:
             raise ValueError("campaign artifact pin mismatch")
         reports[name] = _unique_json(raw)
-    if len(set(pins.values())) != len(ARTIFACTS):
+    if len({str(value) for value in pins.values()}) != len(ARTIFACTS):
         raise ValueError("campaign artifact identity reuse")
     broker, feed = reports["broker.json"], reports["feed.json"]
     if (
@@ -134,7 +134,8 @@ def main() -> int:
         report = verify_stage(
             trust=args.trust, trust_pin=args.trust_pin, receipt=args.receipt,
             receipt_pin=args.receipt_pin, artifacts=args.artifacts,
-            expected_revision=args.expected_revision, expected_opening_head=args.expected_opening_head,
+            expected_revision=args.expected_revision,
+            expected_opening_head=args.expected_opening_head,
             now=datetime.now(UTC),
         )
     except (OSError, ValueError) as exc:
