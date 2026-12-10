@@ -270,7 +270,7 @@ class HistoricalCorpus:
     archive_pins: tuple[str, ...]
     audit_pins: tuple[str, ...]
     member_occurrences: int
-    unique_member_bytes: int
+    unique_member_contents: int
     call_rows: int
     unique_exact_call_records: int
     repeated_exact_call_records: int
