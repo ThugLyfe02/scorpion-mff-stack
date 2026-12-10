@@ -263,3 +263,50 @@ def historical_screen(path: Path, pin: str, symbol: str, start: date, end: date,
                 len(bars), sum(v is not None for v in returns), len(tape), tuple(tape),
                 screened, blockers)
     return HistoricalScreen(*material, stable_hash(("historical-screen-v1", material)))
+
+
+@dataclass(frozen=True, slots=True)
+class HistoricalCorpus:
+    archive_pins: tuple[str, ...]
+    audit_pins: tuple[str, ...]
+    member_occurrences: int
+    unique_member_bytes: int
+    call_rows: int
+    unique_exact_call_records: int
+    repeated_exact_call_records: int
+    changed_member_paths: tuple[str, ...]
+    report_sha256: str
+    usage: str = "HISTORICAL_DEVELOPMENT_ONLY"
+    holdout_eligible: bool = False
+    original_message_identity_verified: bool = False
+    authorizes_orders: bool = False
+
+
+def audit_corpus(sources: tuple[tuple[Path, str], ...]) -> HistoricalCorpus:
+    """Rebuild each admission; detect overlap without declaring callout identity."""
+    if not 1 <= len(sources) <= 8:
+        raise ValueError("corpus archive count")
+    pins = tuple(sorted(pin for _, pin in sources))
+    if len(set(pins)) != len(pins):
+        raise ValueError("duplicate archive pin")
+    audits: list[str] = []
+    member_hashes: set[str] = set()
+    paths: dict[str, set[str]] = {}
+    records: set[str] = set()
+    members = rows = 0
+    for path, pin in sorted(sources, key=lambda source: source[1]):
+        audit = audit_archive(path, pin)
+        audits.append(audit.report_sha256)
+        for member in audit.members:
+            members += 1
+            member_hashes.add(member.sha256)
+            paths.setdefault(member.name, set()).add(member.sha256)
+        for call in audit.calls:
+            rows += call.rows
+            if rows > 1_000_000:
+                raise ValueError("corpus call row bound")
+            records.update(call.record_sha256)
+    changed = tuple(sorted(name for name, hashes in paths.items() if len(hashes) > 1))
+    material = (pins, tuple(audits), members, len(member_hashes), rows,
+                len(records), rows-len(records), changed)
+    return HistoricalCorpus(*material, stable_hash(("historical-corpus-v1", material)))
