@@ -283,8 +283,12 @@ class HistoricalCorpus:
 
 
 def audit_corpus(sources: tuple[tuple[Path, str], ...]) -> HistoricalCorpus:
-    """Rebuild each admission; detect overlap without declaring callout identity."""
-    if not 1 <= len(sources) <= 8:
+    """Rebuild up to 32 archives sequentially; never infer callout identity.
+
+    Each archive retains its own compressed/expanded size and member bounds.
+    Only hashes and bounded call identities survive between archive scans.
+    """
+    if not 1 <= len(sources) <= 32:
         raise ValueError("corpus archive count")
     pins = tuple(sorted(pin for _, pin in sources))
     if len(set(pins)) != len(pins):
