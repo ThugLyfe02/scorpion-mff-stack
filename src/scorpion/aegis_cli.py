@@ -133,6 +133,10 @@ def register_aegis(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
                 historical.add_argument("--"+field, required=True)
             historical.add_argument("--assumed-spread-bps", type=float, required=True)
             historical.add_argument("--candidates", type=int, default=10000)
+    corpus = sub.add_parser("aegis-corpus-audit")
+    corpus.add_argument("--source", nargs=2, action="append", required=True,
+                        metavar=("ARCHIVE", "SHA256"))
+    corpus.add_argument("--out", type=Path, required=True)
     search = sub.add_parser("aegis-search-attempts")
     search.add_argument("--receipts", type=Path, nargs="+", required=True)
     search.add_argument("--head", required=True)
@@ -150,13 +154,23 @@ def run_aegis(args: argparse.Namespace) -> int | None:
         "aegis-marginal-resource", "aegis-verify-measurement", "aegis-complexity-review",
         "aegis-capsules", "aegis-institutional-lab", "aegis-nemesis",
         "aegis-unified-qualification", "aegis-arena-screen", "aegis-hyperion",
-        "aegis-archive-audit", "aegis-historical-screen",
+        "aegis-archive-audit", "aegis-historical-screen", "aegis-corpus-audit",
     }:
         return None
     from .aegis_arena import run_arena
     from .paper_artifact_io import publish_private_artifact
 
     try:
+        if args.command == "aegis-corpus-audit":
+            from .aegis_history import audit_corpus
+
+            corpus_report = audit_corpus(tuple((Path(p), h) for p, h in args.source))
+            publish_private_artifact(args.out, canonical_json(corpus_report).encode())
+            print(canonical_json({"report_sha256": corpus_report.report_sha256,
+                                  "call_rows": corpus_report.call_rows,
+                                  "repeated": corpus_report.repeated_exact_call_records,
+                                  "holdout_eligible": False}))
+            return 0
         if args.command == "aegis-archive-audit":
             from .aegis_history import audit_archive
 
