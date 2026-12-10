@@ -183,7 +183,8 @@ async def _probe_live_quote(client: object, symbol: str, timeout_s: float) -> di
             async for row in stream:
                 if row.symbol != symbol:
                     continue
-                age_ns = time.time_ns() - row.ts_event_ns
+                observed_ns = time.time_ns()
+                age_ns = observed_ns - row.ts_event_ns
                 if (
                     row.bid is None or row.ask is None
                     or not row.bid.is_finite() or not row.ask.is_finite()
@@ -198,6 +199,7 @@ async def _probe_live_quote(client: object, symbol: str, timeout_s: float) -> di
                     "ok": True, "authority": "RESEARCH_ONLY",
                     "dataset": client.dataset, "schema": client.schema, "symbol": symbol,
                     "event_age_ms": age_ns / 1_000_000, "publisher_id": row.publisher_id,
+                    "observed_ns": observed_ns, "event_ns": row.ts_event_ns,
                     "instrument_id": row.instrument_id,
                     "usable_displayed_depth": True, "certifies_continuity": False,
                     "authorizes_orders": False,
