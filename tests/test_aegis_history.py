@@ -4,7 +4,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from scorpion.aegis_history import _verified_zip, audit_archive, historical_screen
+from scorpion.aegis_history import _verified_zip, audit_archive, audit_corpus, historical_screen
 from scorpion.session_calendar import session_hours
 
 
@@ -65,3 +65,23 @@ def test_verified_zip_reads_snapshot_not_mutable_original(tmp_path):
         assert archive.read(member) == b"original"
     with pytest.raises(ValueError, match="pin mismatch"):
         audit_archive(p, pin)
+
+
+def test_corpus_rebuild_preserves_overlap_and_conflicts(tmp_path):
+    sources = []
+    member = "scorpion_research/edge_study/oos1/results.md"
+    shared = "scorpion_research/shared.txt"
+    for i in range(2):
+        p = tmp_path / f"research-{i}.zip"
+        with ZipFile(p, "w") as z:
+            z.writestr(member, str(i))
+            z.writestr(shared, "same")
+        sources.append((p, hashlib.sha256(p.read_bytes()).hexdigest()))
+    report = audit_corpus(tuple(sources))
+    assert report.member_occurrences == 4
+    assert report.unique_member_contents == 3
+    assert report.changed_member_paths == (member,)
+    assert report == audit_corpus(tuple(reversed(sources)))
+    assert not report.holdout_eligible and not report.authorizes_orders
+    with pytest.raises(ValueError, match="duplicate archive"):
+        audit_corpus((sources[0], sources[0]))
