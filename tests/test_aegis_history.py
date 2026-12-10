@@ -4,7 +4,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from scorpion.aegis_history import audit_archive, historical_screen
+from scorpion.aegis_history import _verified_zip, audit_archive, historical_screen
 from scorpion.session_calendar import session_hours
 
 
@@ -51,3 +51,17 @@ def test_historical_real_schema_abstains_and_preserves_missing_minutes(tmp_path)
     assert report.tape[1:3] == (None, None)
     assert report.screening.status == "ABSTAIN"
     assert not report.holdout_eligible and not report.authorizes_promotion
+
+
+def test_verified_zip_reads_snapshot_not_mutable_original(tmp_path):
+    p = tmp_path / "research.zip"
+    member = "scorpion_research/edge_study/oos1/results.md"
+    with ZipFile(p, "w") as z:
+        z.writestr(member, "original")
+    pin = hashlib.sha256(p.read_bytes()).hexdigest()
+    with _verified_zip(p, pin) as archive:
+        with ZipFile(p, "w") as changed:
+            changed.writestr(member, "modified")
+        assert archive.read(member) == b"original"
+    with pytest.raises(ValueError, match="pin mismatch"):
+        audit_archive(p, pin)
