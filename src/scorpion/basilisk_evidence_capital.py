@@ -60,28 +60,13 @@ def account(rows: tuple[Observation, ...]) -> tuple[EvidenceCapital, ...]:
         parents = list(range(len(group)))
         sizes = [1] * len(group)
 
-        def find(i: int) -> int:
-            while parents[i] != i:
-                parents[i] = parents[parents[i]]
-                i = parents[i]
-            return i
-
-        def union(a: int, b: int) -> None:
-            a, b = find(a), find(b)
-            if a == b:
-                return
-            if sizes[a] < sizes[b]:
-                a, b = b, a
-            parents[b] = a
-            sizes[a] += sizes[b]
-
         owner: dict[str, int] = {}
         for i, row in enumerate(group):
             for root in row.roots:
-                union(i, owner.setdefault(root, i))
+                _union(parents, sizes, i, owner.setdefault(root, i))
         directions: dict[int, set[int]] = {}
         for i, row in enumerate(group):
-            directions.setdefault(find(i), set()).add(row.direction)
+            directions.setdefault(_find(parents, i), set()).add(row.direction)
         reports.append(EvidenceCapital(
             claim, len(group), len(directions),
             sum(v == {1} for v in directions.values()),
@@ -90,3 +75,20 @@ def account(rows: tuple[Observation, ...]) -> tuple[EvidenceCapital, ...]:
             sum(row.cost for row in group),
         ))
     return tuple(reports)
+
+
+def _find(parents: list[int], i: int) -> int:
+    while parents[i] != i:
+        parents[i] = parents[parents[i]]
+        i = parents[i]
+    return i
+
+
+def _union(parents: list[int], sizes: list[int], a: int, b: int) -> None:
+    a, b = _find(parents, a), _find(parents, b)
+    if a == b:
+        return
+    if sizes[a] < sizes[b]:
+        a, b = b, a
+    parents[b] = a
+    sizes[a] += sizes[b]
