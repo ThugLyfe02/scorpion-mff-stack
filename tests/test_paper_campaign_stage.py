@@ -78,3 +78,27 @@ def test_signed_stage_is_read_only_and_refuses_mutation(tmp_path):
     })
     with pytest.raises(ValueError, match="feed preflight blocked"):
         check(sign())
+
+    # A correctly signed packet must not attest a quote after the signing instant.
+    pins["feed.json"] = write("feed.json", {
+        "ok": True, "authorizes_orders": False, "usable_displayed_depth": True,
+        "schema": "mbp-1", "observed_ns": ns+1, "event_ns": ns,
+    })
+    with pytest.raises(ValueError, match="feed preflight blocked"):
+        check(sign())
+
+    pins["feed.json"] = write("feed.json", {
+        "ok": True, "authorizes_orders": False, "usable_displayed_depth": True,
+        "schema": "mbp-1", "observed_ns": ns, "event_ns": ns-1,
+    })
+    trust_pin = write("trust.json", {
+        "schema": "scorpion.paper-preflight-trust.v1",
+        "witness_id": "independent-test-witness",
+        "public_key": key.public_key().public_bytes_raw().hex(),
+        "valid_from": now-timedelta(days=1), "valid_through": now,
+    })
+    payload["trust_sha256"] = trust_pin
+    pin = sign()
+    check(pin)
+    with pytest.raises(ValueError, match="freshness"):
+        check(pin, now+timedelta(microseconds=1))
