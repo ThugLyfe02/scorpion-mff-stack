@@ -19,6 +19,12 @@ from .execution_meta_labels import _bounded_bytes, _fields, _hex, _stamp, _text,
 from .provenance import canonical_json
 
 DOMAIN = b"scorpion.paper-campaign-preflight.v1\x00"
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _epoch_ns(stamp: datetime) -> int:
+    delta = stamp - _EPOCH
+    return ((delta.days * 86400 + delta.seconds) * 1_000_000 + delta.microseconds) * 1000
 ARTIFACTS = (
     "broker.json", "feed.json", "host.json", "risk.json", "worker.json",
     "opening-checkpoint.json", "historical-corpus.json",
@@ -66,7 +72,7 @@ def verify_stage(
         or payload["trust_sha256"] != trust_pin or payload["witness_id"] != witness
         or payload["code_revision"] != expected_revision
         or payload["opening_head"] != expected_opening_head
-        or not _stamp(root["valid_from"]) <= signed_at <= _stamp(root["valid_through"])
+        or not _stamp(root["valid_from"]) <= signed_at <= now <= _stamp(root["valid_through"])
         or not signed_at <= now <= signed_at + timedelta(minutes=15)
     ):
         raise ValueError("campaign scope or freshness")
@@ -109,8 +115,8 @@ def verify_stage(
         or not isinstance(observed, int) or isinstance(observed, bool)
         or not isinstance(event, int) or isinstance(event, bool)
         or not 0 <= observed - event <= 3_000_000_000
-        or not int((signed_at - timedelta(minutes=10)).timestamp()) * 10**9 <= observed
-        <= int(signed_at.timestamp()) * 10**9 + 999_999_999
+        or not _epoch_ns(signed_at - timedelta(minutes=10)) <= observed
+        <= _epoch_ns(signed_at)
     ):
         raise ValueError("campaign feed preflight blocked")
     corpus = reports["historical-corpus.json"]
