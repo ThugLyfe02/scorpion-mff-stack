@@ -200,8 +200,15 @@ class PaperStreamGate:
                 not clear or token is None or not self._connected or self._fatal is not None
                 or token != (self._epoch, self._revision)
             ):
+                # A failed current-generation read revokes earlier readiness.
+                # An obsolete completion must not clear a newer valid generation.
+                if token == (self._epoch, self._revision):
+                    self._reconciled = None
                 return False
             external = {order.client_id: order for order in observations}
+            if len(external) != len(observations):
+                self._reconciled = None
+                return False
             for key, update in self._orders.items():
                 hint, observed = update.order, external.get(key)
                 if observed is None or (
@@ -215,6 +222,7 @@ class PaperStreamGate:
                         != (hint.state, hint.filled, hint.average))
                 ):
                     # REST may lag the stream. A stable old snapshot is not sufficient.
+                    self._reconciled = None
                     return False
             self._reconciled = token
             return True

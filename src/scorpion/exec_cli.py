@@ -183,7 +183,8 @@ async def _probe_live_quote(client: object, symbol: str, timeout_s: float) -> di
             async for row in stream:
                 if row.symbol != symbol:
                     continue
-                age_ns = time.time_ns() - row.ts_event_ns
+                observed_ns = time.time_ns()
+                age_ns = observed_ns - row.ts_event_ns
                 if (
                     row.bid is None or row.ask is None
                     or not row.bid.is_finite() or not row.ask.is_finite()
@@ -198,6 +199,7 @@ async def _probe_live_quote(client: object, symbol: str, timeout_s: float) -> di
                     "ok": True, "authority": "RESEARCH_ONLY",
                     "dataset": client.dataset, "schema": client.schema, "symbol": symbol,
                     "event_age_ms": age_ns / 1_000_000, "publisher_id": row.publisher_id,
+                    "observed_ns": observed_ns, "event_ns": row.ts_event_ns,
                     "instrument_id": row.instrument_id,
                     "usable_displayed_depth": True, "certifies_continuity": False,
                     "authorizes_orders": False,
@@ -681,7 +683,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     assurance.add_argument("--out", type=Path)
     runtime_lab = sub.add_parser("paper-runtime-lab")
     runtime_lab.add_argument("--out", "--output", dest="out", type=Path)
+    from .aegis_cli import register_aegis, run_aegis
+
+    register_aegis(sub)
     args = parser.parse_args(argv)
+
+    aegis_result = run_aegis(args)
+    if aegis_result is not None:
+        return aegis_result
 
     checkpoint_result = dispatch_checkpoint_command(args)
     if checkpoint_result is not None:
