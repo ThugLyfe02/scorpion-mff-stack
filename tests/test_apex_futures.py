@@ -166,6 +166,34 @@ class ApexTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             entry_diagnostics(plan, changed, report, gate)
 
+    def test_exit_effect_separated_from_micro_contract_cost(self) -> None:
+        plan, tape = fixture()
+        report = evaluate(plan, tape)
+        row = next(c for c in report.comparisons if c.root == "MNQ" and c.policy == "SPLIT"
+                   and c.delay_ms == c.stress_ticks == 0)
+        self.assertEqual(row.same_root_hold_matched, 1)
+        self.assertEqual(row.exit_policy_delta_cents, 2500)
+        self.assertEqual(row.paired_delta_cents, 1900)
+
+    def test_stop_is_not_a_fill_at_trigger_price(self) -> None:
+        plan, tape = fixture()
+        changed = tuple(replace(q, bid=950, ask=951) if q.received_ms == 120 else
+                        replace(q, bid=930, ask=931) if q.received_ms == 130 else q
+                        for q in tape)
+        report = evaluate(plan, changed)
+        row = next(r for r in report.outcomes if r.root == "NQ" and r.policy == "HOLD"
+                   and r.delay_ms == r.stress_ticks == 0)
+        self.assertEqual(row.exits[0].reason, "STOP")
+        self.assertEqual(row.exits[0].ticks, 930)
+        self.assertEqual(row.net_cents, -35900)
+
+    def test_quote_gap_is_not_a_profitable_exit(self) -> None:
+        plan, tape = fixture()
+        changed = tuple(q for q in tape if not 120 <= q.received_ms <= 140)
+        report = evaluate(plan, changed)
+        self.assertTrue(all(r.net_cents is None for r in report.outcomes if r.delay_ms == 0))
+        self.assertTrue(all(c.modeled == 0 for c in report.comparisons if c.delay_ms == 0))
+
     def test_invalid_types_and_quote_bounds(self) -> None:
         plan, tape = fixture()
         with self.assertRaises(ValueError):
