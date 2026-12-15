@@ -107,7 +107,8 @@ real execution costs, fills, margin loss limits or account survival.
 
 All planned cases remain in the roster. Report per-cell modeled count and net
 sum are conditional on an observed complete path. Paired delta vs full-size HOLD,
-vs zero added delay, and vs zero added stress each reports its own matched count.
+vs same-root HOLD (isolate exit policy), vs zero added delay, and vs zero
+added stress each reports its own matched count.
 A missing result is null, not a zero return. Do not compare two conditional sums
 with different denominators. Entry gate abstention is zero exposure, but the
 paired contrast still requires an observed baseline. Unknown features are not
