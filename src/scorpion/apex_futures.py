@@ -271,6 +271,8 @@ class Comparison:
     net_cents: int | None
     matched: int
     paired_delta_cents: int | None
+    same_root_hold_matched: int
+    exit_policy_delta_cents: int | None
     zero_delay_matched: int
     delay_delta_cents: int | None
     zero_stress_matched: int
@@ -333,12 +335,16 @@ def evaluate(plan: Plan, tape: tuple[Quote, ...]) -> Report:
         # Compare every policy with matched full-size HOLD of same family and cost/delay.
         full = root[1:] if root.startswith("M") else root
         differences: list[int] = []
+        exit_deltas: list[int] = []
         delay_deltas: list[int] = []
         stress_deltas: list[int] = []
         for row in modeled:
             baseline = lookup[(row.signal, full, "HOLD", delay, stress)]
             if row.net_cents is not None and baseline.net_cents is not None:
                 differences.append(row.net_cents - baseline.net_cents)
+            same_root_hold = lookup[(row.signal, root, "HOLD", delay, stress)]
+            if row.net_cents is not None and same_root_hold.net_cents is not None:
+                exit_deltas.append(row.net_cents - same_root_hold.net_cents)
             zero_delay = lookup[(row.signal, root, policy, 0, stress)]
             zero_stress = lookup[(row.signal, root, policy, delay, 0)]
             if row.net_cents is not None and zero_delay.net_cents is not None:
@@ -349,6 +355,7 @@ def evaluate(plan: Plan, tape: tuple[Quote, ...]) -> Report:
             root, policy, delay, stress, len(cell), len(modeled),
             sum(r.net_cents for r in modeled if r.net_cents is not None) if modeled else None,
             len(differences), sum(differences) if differences else None,
+            len(exit_deltas), sum(exit_deltas) if exit_deltas else None,
             len(delay_deltas), sum(delay_deltas) if delay_deltas else None,
             len(stress_deltas), sum(stress_deltas) if stress_deltas else None,
         ))
