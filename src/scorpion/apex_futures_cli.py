@@ -8,7 +8,10 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .apex_capture_admission import CaptureStream, Frame, admit_capture
 from .apex_entry_lab import EntryPlan, entry_diagnostics
+from .apex_evidence_envelope import EnvelopePolicy, evaluate_envelope
+from .apex_frontier import FrontierPolicy, analyze_frontier
 from .apex_futures import Contract, Plan, Quote, Signal, evaluate
 from .provenance import canonical_json
 
@@ -40,11 +43,14 @@ def _load(plan_path: Path, plan_pin: str, tape_path: Path, tape_pin: str) -> str
         "scorpion.apex-plan.v1", "RESEARCH_ONLY",
     ):
         raise ValueError("plan scope")
-    if (tape_data.pop("schema", None), tape_data.pop("authority", None)) != (
-        "scorpion.apex-tape.v1", "RESEARCH_ONLY",
-    ) or set(tape_data) != {"quotes"}:
+    tape_schema = tape_data.pop("schema", None)
+    if tape_data.pop("authority", None) != "RESEARCH_ONLY":
         raise ValueError("tape scope")
     entry_gate = plan_data.pop("entry_gate", None)
+    frontier_policy = plan_data.pop("frontier_policy", None)
+    envelope_policy = plan_data.pop("envelope_policy", None)
+    if envelope_policy is not None and frontier_policy is None:
+        raise ValueError("envelope requires frontier policy")
     plan = Plan(
         signals=tuple(Signal(**r) for r in plan_data.pop("signals")),
         contracts=tuple(Contract(**r) for r in plan_data.pop("contracts")),
@@ -52,13 +58,34 @@ def _load(plan_path: Path, plan_pin: str, tape_path: Path, tape_pin: str) -> str
         stress_ticks=tuple(plan_data.pop("stress_ticks")),
         **plan_data,
     )
-    tape = tuple(Quote(**r) for r in tape_data["quotes"])
+    capture = None
+    if tape_schema == "scorpion.apex-tape.v1" and set(tape_data) == {"quotes"}:
+        tape = tuple(Quote(**r) for r in tape_data["quotes"])
+    elif tape_schema == "scorpion.apex-capture.v1" and set(tape_data) == {"streams", "frames"}:
+        capture = admit_capture(plan, tuple(CaptureStream(**r) for r in tape_data["streams"]),
+                                tuple(Frame(**r) for r in tape_data["frames"]))
+        if capture.quotes is None:
+            # Return the digest-bound failure record, not a replay over cleaned quotes.
+            return canonical_json({
+                "source_plan_sha256": plan_pin, "source_tape_sha256": tape_pin,
+                "capture_admission": capture, "report": None, "entry_report": None,
+                "frontier_report": None, "evidence_envelope": None,
+            })
+        tape = capture.quotes
+    else:
+        raise ValueError("tape scope")
     report = evaluate(plan, tape)
     entry_report = (entry_diagnostics(plan, tape, report, EntryPlan(**entry_gate))
                     if entry_gate is not None else None)
+    frontier = (analyze_frontier(plan, tape, FrontierPolicy(**frontier_policy))
+                if frontier_policy is not None else None)
+    envelope = (evaluate_envelope(plan, frontier, EnvelopePolicy(**envelope_policy))
+                if frontier is not None and envelope_policy is not None else None)
     return canonical_json({
         "source_plan_sha256": plan_pin, "source_tape_sha256": tape_pin, "report": report,
         "entry_report": entry_report,
+        "frontier_report": frontier, "evidence_envelope": envelope,
+        "capture_admission": capture,
     })
 
 
