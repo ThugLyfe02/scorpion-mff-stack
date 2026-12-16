@@ -6,6 +6,7 @@ broker, trading permission, strategy promotion, or actual fill is implemented.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 from itertools import product
@@ -311,9 +312,10 @@ def evaluate(plan: Plan, tape: tuple[Quote, ...]) -> Report:
             raise ValueError("duplicate or reordered quote")
         previous.append(quote)
     immutable = {key: tuple(values) for key, values in grouped.items()}
-    # Bound work even when many signals reuse the same contract tape.
-    if len(tape) * len(plan.signals) * len(plan.delays_ms) * len(plan.stress_ticks) > 2_000_000:
-        raise ValueError("replay work bound; partition by fixed sessions")
+    # Bound actual candidate-window quote visits rather than unrelated history.
+    # A missing/stale next quote beyond the maximal path still yields PATH_UNAVAILABLE.
+    clocks = {k: tuple(q.received_ms for q in v) for k, v in immutable.items()}
+    work = 0
     rows: list[Outcome] = []
     for signal, delay, stress in product(plan.signals, plan.delays_ms, plan.stress_ticks):
         pair = resolve(plan, signal, delay)
@@ -323,7 +325,17 @@ def evaluate(plan: Plan, tape: tuple[Quote, ...]) -> Report:
                 rows.append(Outcome(signal.identity, root, None, policy, delay, stress, status))
             else:
                 contract = next(c for c in pair if c.root == root)
-                rows.append(replay(plan, signal, contract, immutable.get(contract.symbol, ()),
+                decision = signal.received_ms + delay
+                limit = (decision + plan.max_wait_ms + plan.horizon_ms
+                         + plan.max_gap_ms + plan.max_wait_ms)
+                times = clocks.get(contract.symbol, ())
+                start = bisect_right(times, decision)
+                stop = bisect_right(times, limit)
+                work += stop - start
+                if work > 8_000_000:
+                    raise ValueError("replay work bound; partition by fixed sessions")
+                rows.append(replay(plan, signal, contract,
+                                   immutable.get(contract.symbol, ())[start:stop],
                                    policy, delay, stress))
     lookup = {(r.signal, r.root, r.policy, r.delay_ms, r.stress_ticks): r for r in rows}
     summaries: list[Comparison] = []
