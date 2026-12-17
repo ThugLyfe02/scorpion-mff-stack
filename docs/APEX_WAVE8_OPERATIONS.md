@@ -109,3 +109,18 @@ The three modes share plan, segments, records, capture_claim, native_policy.
 Factorial adds policies, size, factorial_policy. Lag adds lag_policy,
 nq_symbol, es_symbol. Capacity-frontier adds cohorts, capacity_policy,
 scales, minimum_allocation_bps. All reconstruct signed capture admission.
+
+## Native readiness dossier
+The readiness mode joins the native Holdout, existing PaperQualification,
+and recent GuardReport. Independent reviewers sign the final artifacts
+and the risk reviewer binds all three plus the readiness policy. Domains:
+apex-native-holdout-review (CUSTODIAN, holdout digest), apex-native-paper-review
+(PAPER_OBSERVER, paper digest), apex-native-risk-review (ACCOUNT_REVIEWER,
+stable hash of holdout digest, paper digest, risk digest, policy digest).
+Require fresh portfolio review, positive complete holdout and paper nets,
+minimum matched sessions/round trips, bounded closed paper drawdown and
+risk status. The output is independent-human-review eligibility only.
+Existing broker paper evidence does not establish intraday paper drawdown
+or a real account connection; these remain hard external blockers.
+CLI readiness: holdout, paper, risk, policy, holdout_claim, paper_claim,
+risk_claim, now_ms. The reviewers must reproduce underlying artifacts.

@@ -292,3 +292,37 @@ class FrontierTests(unittest.TestCase):
         self.assertEqual([x.allocated for x in result.points], [10, 15, 15])
         self.assertEqual(result.first_below_threshold, 2)
         self.assertFalse(result.estimates_real_capacity)
+
+
+class ReadinessTests(unittest.TestCase):
+    def test_join_reports_and_never_authorize(self):
+        from scorpion.apex_native_readiness import ReadinessPolicy, review
+        from scorpion.apex_native_seal import Cell, Holdout
+        from scorpion.apex_paper_evidence import PaperQualification, TradeAudit
+        from scorpion.apex_transfer import Rational
+
+        cells = (Cell(0, 2, 2, Rational(1, 1), Rational(1, 1), 1000, 500,
+                      "MODELED_TARGET", "MODELED_TARGET", 2),)
+        hm = (HEX, HEX, HEX, "runner", cells, "RESEARCH_QUALIFIED_FOR_PAPER_REVIEW")
+        holdout = Holdout(*hm, stable_hash(("apex-native-holdout-v1", hm)))
+        rows = tuple(TradeAudit(f"i{i}", "ROUND_TRIP_RECONCILED", 1, 1, 50, 0, 1)
+                     for i in range(2))
+        pm = (HEX, HEX, holdout.report_sha256, HEX,
+              "DECLARED_PAPER_ROUND_TRIPS_RECONCILED", rows, (), 100, 1, 0)
+        paper = PaperQualification(*pm, stable_hash(("apex-paper-qualification-v1", pm)))
+        risk = assess(*guard_fixture())
+        policy = ReadinessPolicy(2, 2, 2, 1000, 1000, 10)
+        c, o, r = key("CUSTODIAN", "c"), key("PAPER_OBSERVER", "o"), key("ACCOUNT_REVIEWER", "r")
+        hc = sign(c, "apex-native-holdout-review", 50, holdout.report_sha256)
+        pc = sign(o, "apex-native-paper-review", 70, paper.report_sha256)
+        rc = sign(r, "apex-native-risk-review", 101,
+                  stable_hash((holdout.report_sha256, paper.report_sha256,
+                               risk.report_sha256, stable_hash(policy))))
+        args = (holdout, paper, risk, policy, hc, c[1], pc, o[1], rc, r[1])
+        report = review(*args, 102)
+        self.assertEqual(report.disposition, "EVIDENCE_READY_FOR_INDEPENDENT_HUMAN_REVIEW")
+        self.assertFalse(report.authorizes_live_activation)
+        self.assertFalse(report.authorizes_orders)
+        self.assertIn("STALE_REVIEW", review(*args, 112).blockers)
+        with self.assertRaises(ValueError):
+            review(holdout, replace(paper, reconciled_cents=1), *args[2:], 102)

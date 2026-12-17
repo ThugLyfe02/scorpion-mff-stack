@@ -16,18 +16,30 @@ from .apex_futures import Contract
 from .apex_futures_cli import _read
 from .apex_native import NativePolicy, NativeRecord, Segment, admit_native
 from .apex_native_attribution import FactorialPolicy, attribute
+from .apex_native_readiness import ReadinessPolicy, review
 from .apex_native_seal import (
     CandidateEvidence,
     Cell,
     Cohort,
     Config,
+    Holdout,
     NativeRelease,
     NativeSeal,
     Training,
     release,
     train,
 )
-from .apex_portfolio_guard import AccountLimit, AccountState, Exposure, GuardPolicy, Shock, assess
+from .apex_paper_evidence import PaperQualification, TradeAudit
+from .apex_portfolio_guard import (
+    AccountLimit,
+    AccountRisk,
+    AccountState,
+    Exposure,
+    GuardPolicy,
+    GuardReport,
+    Shock,
+    assess,
+)
 from .apex_runner_native import AccountPolicy, RunnerPolicy, Session, run_paths
 from .apex_transfer import Rational
 from .apex_wave5_cli import _admission, _claim, _plan, _policy, _scope
@@ -71,6 +83,29 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey],
         return acquire(acquisition, policy, tuple(Estimate(**r) for r in data["estimates"]),
                        PurchaseApproval(**data["approval"]), quote, reviewer, approval, custodian,
                        sdk_historical(), purchase_root)
+    if mode == "readiness":
+        _scope(data, {"holdout", "paper", "risk", "policy", "holdout_claim", "paper_claim",
+                      "risk_claim", "now_ms"})
+        h = dict(data["holdout"])
+        cells: list[Cell] = []
+        for row in h.pop("cells"):
+            cell = dict(row)
+            cells.append(Cell(lower=Rational(**cell.pop("lower")),
+                              upper=Rational(**cell.pop("upper")), **cell))
+        p = dict(data["paper"])
+        paper = PaperQualification(rows=tuple(TradeAudit(**r) for r in p.pop("rows")),
+                                   blockers=tuple(p.pop("blockers")), **p)
+        raw_risk = dict(data["risk"])
+        accounts = tuple(AccountRisk(**dict(a, scenario_loss_cents=tuple(a["scenario_loss_cents"]),
+                                           blockers=tuple(a["blockers"])))
+                         for a in raw_risk.pop("accounts"))
+        risk = GuardReport(accounts=accounts, blockers=tuple(raw_risk.pop("blockers")), **raw_risk)
+        hc, custodian = _claim(data["holdout_claim"], keys)
+        pc, observer = _claim(data["paper_claim"], keys)
+        rc, reviewer = _claim(data["risk_claim"], keys)
+        return review(Holdout(cells=tuple(cells), **h), paper, risk,
+                      ReadinessPolicy(**data["policy"]), hc, custodian, pc, observer, rc,
+                      reviewer, data["now_ms"])
     if mode == "portfolio":
         _scope(data, {"limits", "states", "actual", "proposed", "contracts", "shocks", "policy",
                       "rule_claim", "state_claim", "proposal_claim", "now_ms"})
@@ -141,7 +176,7 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey],
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("download", "train", "release", "portfolio",
-                                         "factorial", "lag", "capacity-frontier"))
+                                         "factorial", "lag", "capacity-frontier", "readiness"))
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)
     parser.add_argument("--trust", type=Path, required=True)
