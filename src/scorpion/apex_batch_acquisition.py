@@ -61,7 +61,7 @@ def prepare(inventory: Inventory, dispositions: tuple[Disposition, ...], bridge:
         raise ValueError("admission not backed by exact corroborated receipt")
     if admitted.signals != plan.signals:
         raise ValueError("plan must preserve entire chronological admission")
-    batches = []
+    batches: list[Batch] = []
     for index in range(0, len(plan.signals), batch_size):
         cohort = replace(plan, signals=plan.signals[index:index+batch_size])
         acquisition = plan_acquisition(cohort, bindings, policy)
