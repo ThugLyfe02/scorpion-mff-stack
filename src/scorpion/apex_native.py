@@ -314,8 +314,8 @@ def _run(s: Signal, c: Contract, segment: Segment, book: _Book, plan: Plan,
             last = obs.recv_ns+p.modeled_capture_lag_ns
             deadline = min(cutoff+fp.retrace_wait_ms*NS, end-1)
             decision = -1
-            for i in range(bisect_left(book.clocks, cutoff), len(book.clocks)):
-                q, now = book.snapshots[i], book.clocks[i]
+            for retrace_index in range(bisect_left(book.clocks, cutoff), len(book.clocks)):
+                q, now = book.snapshots[retrace_index], book.clocks[retrace_index]
                 if now-last > p.max_quote_gap_ns or not _usable(q, now, p, c, stress):
                     break
                 if now > deadline:
