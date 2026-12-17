@@ -89,3 +89,17 @@ joint liquidity allocation, broker margin estimate, or portfolio order engine.
 * Choose the authenticated futures paper provider and pin real paper rules.
 * Preserve independent timestamps, actual fills, account observations and
   reviewed checkpoints. No live activation is authorized.
+
+## Private historical archive intake
+`python -m scorpion.apex_archive_intake --archive PRIVATE_ZIP
+--archive-sha256 HASH --member EXACT_CSV_MEMBER --out NEW_PRIVATE_JSON`
+
+Reads a bounded private ZIP and checks the exact archive digest, unique safe
+member names, non-symlink explicit CSV member, encryption and size bounds.
+Never extracts files or executes bundled scripts. Reuses the existing roster
+inventory parser, returns aggregate counts and content/report digests only.
+Potential duplicate/correlated rows are flagged, not silently discarded.
+Archive display-time precision is not original Discord receipt evidence;
+no signals are admitted. Original source exports and output inventory remain
+private, outside Git. Large market-data archives use a separately approved
+source-specific intake workflow.

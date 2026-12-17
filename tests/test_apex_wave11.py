@@ -202,3 +202,35 @@ class MissingnessTests(unittest.TestCase):
         self.assertEqual(cell.missing_average_needed_cents, Rational(-500, 1))
         self.assertIsNone(cell.extra_cost_tolerance_cents_per_contract)
         self.assertIn("STRATUM_COVERAGE_SHORTFALL", cell.blockers)
+
+
+class ArchiveTests(unittest.TestCase):
+    def test_private_pin_and_no_extraction(self):
+        import hashlib
+        import tempfile
+        import zipfile
+        from pathlib import Path
+
+        from test_apex_wave5 import source
+
+        from scorpion.apex_archive_intake import inventory
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"archive.zip"
+            csv = source().content
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("private/calls.csv", csv)
+                z.writestr("private/ignored.py", "raise RuntimeError('never execute')")
+            path.chmod(0o600)
+            pin = hashlib.sha256(path.read_bytes()).hexdigest()
+            result = inventory(path, pin, "private/calls.csv")
+            self.assertGreater(result.total_rows, 0)
+            self.assertEqual(result.receipt_verified_signals, 0)
+            self.assertEqual(list(Path(d).iterdir()), [path])
+            with self.assertRaises(ValueError):
+                inventory(path, "0"*64, "private/calls.csv")
+            with zipfile.ZipFile(path, "a") as z:
+                z.writestr("../escape.csv", csv)
+            pin = hashlib.sha256(path.read_bytes()).hexdigest()
+            with self.assertRaises(ValueError):
+                inventory(path, pin, "private/calls.csv")
