@@ -16,7 +16,8 @@ from .apex_futures import identifier, integer
 from .provenance import canonical_json
 
 MAX_MS = 4_102_444_800_000
-ROLES = ("SOURCE_REVIEWER", "CUSTODIAN", "RESEARCHER", "PAPER_OBSERVER", "ACCOUNT_REVIEWER")
+ROLES = ("SOURCE_REVIEWER", "CUSTODIAN", "RESEARCHER", "PAPER_OBSERVER", "ACCOUNT_REVIEWER",
+         "MARKET_DATA_REVIEWER", "SOURCE_OBSERVER")
 
 
 def digest(value: str) -> str:
