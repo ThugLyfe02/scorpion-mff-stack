@@ -92,7 +92,8 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey], path: Pa
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("init", "append", "audit", "marks", "reconcile", "inference"))
+    parser.add_argument("mode",
+                        choices=("init", "append", "audit", "marks", "reconcile", "inference"))
     parser.add_argument("--journal", type=Path)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)

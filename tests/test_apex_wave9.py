@@ -312,3 +312,28 @@ class InferenceTests(unittest.TestCase):
             self.signed(plan, report, replace(family, clip_cents=20000), sealed=family)
         with self.assertRaises(ValueError):
             self.signed(plan, self.rehash(replace(report, paths=report.paths[1:])), family)
+
+    def test_gray_code_matches_independent_brute_force(self):
+        from itertools import product
+
+        from scorpion.apex_transfer import Rational
+
+        plan, report, family = self.fixture()
+        # Distinct stress-cell contrasts, including losing sessions and ties.
+        scores = ((-2, 3, 0, 7, -5, 8, 2, 1), (5, -3, 9, 1, 0, -1, 4, 2))
+        baseline = {(r.signal, r.delay_ms, r.stress_ticks): r.net_cents
+                    for r in report.paths if r.policy == "split"}
+        paths = tuple(replace(r, net_cents=baseline[r.signal, 0, r.stress_ticks]
+                              + scores[r.stress_ticks][int(r.signal[1:])])
+                      if r.policy == "base" and r.delay_ms == 0 else r for r in report.paths)
+        report = self.rehash(replace(report, paths=paths))
+        result = self.signed(plan, report, family)
+        permutations = [tuple(sum(a*b for a, b in zip(cell, signs, strict=True))
+                              for cell in scores) for signs in product((-1, 1), repeat=8)]
+        from fractions import Fraction
+
+        for j, cell in enumerate(result.cells):
+            raw = sum(row[j] >= sum(scores[j]) for row in permutations)
+            adjusted = sum(max(row) >= sum(scores[j]) for row in permutations)
+            self.assertEqual(cell.raw_one_sided_p, Rational.of(Fraction(raw, 256)))
+            self.assertEqual(cell.max_stat_adjusted_p, Rational.of(Fraction(adjusted, 256)))
