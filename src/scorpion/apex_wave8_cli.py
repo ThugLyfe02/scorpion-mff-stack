@@ -8,10 +8,14 @@ from typing import Any
 
 from .apex_acquisition import Estimate, InstrumentBinding, plan_acquisition
 from .apex_attestation import TrustKey
+from .apex_capacity_frontier import frontier
+from .apex_cross_market import LagPolicy, measure
+from .apex_crowding import CapacityPolicy, CohortArrival
 from .apex_download import PurchaseApproval, acquire, sdk_historical
 from .apex_futures import Contract
 from .apex_futures_cli import _read
 from .apex_native import NativePolicy, NativeRecord, Segment, admit_native
+from .apex_native_attribution import FactorialPolicy, attribute
 from .apex_native_seal import (
     CandidateEvidence,
     Cell,
@@ -24,7 +28,7 @@ from .apex_native_seal import (
     train,
 )
 from .apex_portfolio_guard import AccountLimit, AccountState, Exposure, GuardPolicy, Shock, assess
-from .apex_runner_native import AccountPolicy, RunnerPolicy, Session
+from .apex_runner_native import AccountPolicy, RunnerPolicy, Session, run_paths
 from .apex_transfer import Rational
 from .apex_wave5_cli import _admission, _claim, _plan, _policy, _scope
 from .provenance import canonical_json
@@ -80,6 +84,30 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey],
                       tuple(Contract(**r) for r in data["contracts"]),
                       tuple(Shock(**r) for r in data["shocks"]), GuardPolicy(**data["policy"]),
                       rule, reviewer, state, observer, proposal, researcher, data["now_ms"])
+    if mode in ("factorial", "lag", "capacity-frontier"):
+        common_native = {"plan", "segments", "records", "capture_claim", "native_policy"}
+        fields = {"factorial": {"policies", "size", "factorial_policy"},
+                  "lag": {"lag_policy", "nq_symbol", "es_symbol"},
+                  "capacity-frontier": {"cohorts", "capacity_policy", "scales",
+                                        "minimum_allocation_bps"}}
+        _scope(data, common_native | fields[mode])
+        native_plan = _plan(data["plan"])
+        native_claim, native_reviewer = _claim(data["capture_claim"], keys)
+        native_capture = admit_native(
+            native_plan.contracts, tuple(Segment(**r) for r in data["segments"]),
+            tuple(NativeRecord(**r) for r in data["records"]), native_claim, native_reviewer)
+        native_policy = NativePolicy(**data["native_policy"])
+        if mode == "capacity-frontier":
+            return frontier(native_plan, native_capture, native_policy,
+                            tuple(CohortArrival(**r) for r in data["cohorts"]),
+                            CapacityPolicy(**data["capacity_policy"]), tuple(data["scales"]),
+                            data["minimum_allocation_bps"])
+        if mode == "lag":
+            return measure(native_plan, native_capture, native_policy,
+                           LagPolicy(**data["lag_policy"]), data["nq_symbol"], data["es_symbol"])
+        result = run_paths(native_plan, native_capture, native_policy,
+                           tuple(RunnerPolicy(**r) for r in data["policies"]), data["size"])
+        return attribute(native_plan, result, FactorialPolicy(**data["factorial_policy"]))
     common = {"seal", "seal_claim", "roster", "plan", "segments", "records", "capture_claim",
               "sessions", "config"}
     _scope(data, common if mode == "train" else common | {
@@ -112,7 +140,8 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey],
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("download", "train", "release", "portfolio"))
+    parser.add_argument("mode", choices=("download", "train", "release", "portfolio",
+                                         "factorial", "lag", "capacity-frontier"))
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)
     parser.add_argument("--trust", type=Path, required=True)

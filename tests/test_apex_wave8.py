@@ -219,3 +219,76 @@ class WholePathTests(unittest.TestCase):
                          "MODELED_TARGET")
         self.assertEqual(account_survival(report, sessions, policy, "base", 0, 0,
                                           stop_on_target=False).status, "MODELED_BREACH")
+
+
+class AttributionTests(unittest.TestCase):
+    def test_exact_factorial_identity(self):
+        from test_apex_wave7 import runners
+
+        from scorpion.apex_native_attribution import FactorialPolicy, attribute
+
+        plan, *_ = native_fixture()
+        result = attribute(plan, runners(), FactorialPolicy("base", "split", 0, 20, 10000))
+        cell = result.cells[0]
+        self.assertEqual(cell.complete_four_way, 1)
+        self.assertEqual(cell.delay.complete_sum_cents, -5000)
+        self.assertEqual(cell.exit_policy.complete_sum_cents, -500)
+        self.assertEqual(cell.interaction.complete_sum_cents, 500)
+        self.assertEqual(cell.combined.complete_sum_cents, -5000)
+        self.assertFalse(result.identifies_causal_effects)
+
+    def test_no_missing_cell_reconstruction(self):
+        from test_apex_wave7 import runners
+
+        from scorpion.apex_native_attribution import FactorialPolicy, attribute
+
+        plan, *_ = native_fixture()
+        with self.assertRaises(ValueError):
+            attribute(plan, runners(), FactorialPolicy("absent", "split", 0, 20, 10000))
+
+
+class LagTests(unittest.TestCase):
+    def test_aligned_grid_and_missing_peer(self):
+        from scorpion.apex_cross_market import LagPolicy, measure
+        from scorpion.apex_futures import Contract
+
+        plan, _, _, segments, records, p = native_fixture()
+        plan = replace(plan, contracts=(*plan.contracts,
+                                        Contract("ES", "ESH2027", 1, 300000000, 200)))
+        nq = segments[0]
+        peer = tuple(replace(r, segment="ESH2027", instrument_id=3)
+                     for r in records if r.segment == nq.identity)
+        es = replace(nq, identity="ESH2027", symbol="ESH2027", instrument_id=3,
+                     normalized_records_sha256=stable_hash(peer))
+        md = key("MARKET_DATA_REVIEWER", "md")
+        segs, rows = (*segments, es), (*records, *peer)
+        proof = sign(md, "apex-native-capture-review", 300,
+                     stable_hash((plan.contracts, segs, stable_hash(rows))))
+        capture = admit_native(plan.contracts, segs, rows, proof, md[1])
+        policy = LagPolicy(100*NS, 190*NS, 10*NS, 1, 4)
+        result = measure(plan, capture, p, policy, "NQH2027", "ESH2027")
+        zero = result.cells[1]
+        self.assertEqual(zero.status, "DESCRIPTIVE_ONLY")
+        self.assertEqual(zero.signed_r_squared.numerator, 1)
+        self.assertFalse(result.establishes_causal_lead_lag)
+        proof = sign(md, "apex-native-capture-review", 300,
+                     stable_hash((plan.contracts, segments, stable_hash(records))))
+        capture = admit_native(plan.contracts, segments, records, proof, md[1])
+        result = measure(plan, capture, p, policy, "NQH2027", "ESH2027")
+        self.assertTrue(all(c.status == "INSUFFICIENT" for c in result.cells))
+
+
+class FrontierTests(unittest.TestCase):
+    def test_scale_stress(self):
+        from test_apex_wave6 import native_admit
+
+        from scorpion.apex_capacity_frontier import frontier
+        from scorpion.apex_crowding import CapacityPolicy, CohortArrival
+
+        plan, _, _, segments, records, p = native_fixture()
+        capture = native_admit(plan, segments, records)
+        result = frontier(plan, capture, p, (CohortArrival("a", 0, 10, 1),),
+                          CapacityPolicy("MICRO", 5000, 0, 20*NS), (1, 2, 3), 8000)
+        self.assertEqual([x.allocated for x in result.points], [10, 15, 15])
+        self.assertEqual(result.first_below_threshold, 2)
+        self.assertFalse(result.estimates_real_capacity)

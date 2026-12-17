@@ -90,3 +90,22 @@ All inputs have authority RESEARCH_ONLY. Fresh output file mode 0600.
    implementation. Do not self-promote from these research artifacts.
 
 Regression command: PYTHONPATH=src:tests python -m unittest discover -s tests -p 'test_apex*.py' -q
+
+## Research attribution and capacity
+The factorial command computes 2×2 matched exit-policy/latency contrasts,
+including their interaction and the combined difference. Missing any arm
+blocks a complete-case contrast; full-roster clipped intervals retain unknowns.
+This is descriptive counterfactual replay and not causal identification.
+The lag command evaluates a fixed signed NQ/ES lag grid with pre-grid receipt
+availability, bounded return quantization, matched pair counts, signed R²
+and sign agreement. Positive lag means NQ earlier than ES in the diagnostic.
+No lead-lag winner selection or evidence of causality; use independently
+sealed samples and multiplicity control before further research.
+Capacity-frontier scales predeclared subscriber cohorts against the same
+native visible quote scenario, retaining unknown allocation bounds. First
+threshold crossing only if even optimistic unknown allocation cannot meet
+declared minimum. No market-impact or real subscriber capacity estimate.
+The three modes share plan, segments, records, capture_claim, native_policy.
+Factorial adds policies, size, factorial_policy. Lag adds lag_policy,
+nq_symbol, es_symbol. Capacity-frontier adds cohorts, capacity_policy,
+scales, minimum_allocation_bps. All reconstruct signed capture admission.
