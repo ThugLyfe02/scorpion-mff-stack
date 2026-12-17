@@ -7,6 +7,8 @@ import unittest
 from dataclasses import asdict, replace
 from pathlib import Path
 
+from test_apex_frontier import fixture as frontier_fixture
+
 from scorpion.apex_echo import EchoPolicy, analyze_echo
 from scorpion.apex_frontier import analyze_frontier
 from scorpion.apex_futures import Quote
@@ -16,7 +18,6 @@ from scorpion.apex_phantom import PhantomPolicy, analyze_phantom
 from scorpion.apex_revisions import Coverage, RevisionEvent, admit_revisions, analyze_revisions
 from scorpion.apex_titan import TitanPolicy, analyze_titan
 from scorpion.provenance import stable_hash
-from test_apex_frontier import fixture as frontier_fixture
 
 
 def shifted_tape(tape: tuple[Quote, ...], shift: int) -> tuple[Quote, ...]:
