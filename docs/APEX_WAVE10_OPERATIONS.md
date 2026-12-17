@@ -121,3 +121,15 @@ and independently sign scope plus integrated paper report.
 * Run a supervised paper campaign with independent observers, complete
   raw exports, retained signed checkpoints and externally verified rules.
   No live route is enabled. Continuous risk is not established by sampling.
+
+### Local byte-verification extension
+Optionally pass `--artifacts PRIVATE_ROOT` in lineage mode. Read the exact
+acquisition/request directories created by the download path, with private
+permissions, no symlink traversal in the generated directory levels and
+exclusive fixed filenames: capture.dbn.zst, normalized.csv and converter.py.
+Stream-hash every raw receipt against its declared size and digest; hash
+the converter artifact without executing it, independently reparse every
+normalized CSV, and compare the exact segment and NativeRecord roster.
+Reject changes during reads, incomplete files and bounded-size overflow.
+The actual transformation from DBN bytes to CSV is still not independently
+decoded, so passing this does not establish raw DBN-to-CSV correctness.

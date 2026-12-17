@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .apex_attestation import Claim, TrustKey, distinct_keys, verify
-from .apex_futures import TICK_CENTS, integer
+from .apex_futures import TICK_CENTS, Contract, integer
 from .apex_intraday_paper import BookMark
 from .apex_paper_evidence import PaperFill
 from .apex_paper_lifecycle import Campaign
@@ -85,9 +85,9 @@ def analyze(campaign: Campaign, fills: tuple[PaperFill, ...], books: tuple[BookM
         factor = TICK_CENTS[i.root]*f.quantity
         blockers: set[str] = set()
 
-        def quote(at: int) -> BookMark | None:
-            b = by_key.get((i.symbol, at))
-            if (b is None or at >= c.end_ms or b.event_ms < c.start_ms
+        def quote(at: int, contract: Contract = c) -> BookMark | None:
+            b = by_key.get((contract.symbol, at))
+            if (b is None or at >= contract.end_ms or b.event_ms < contract.start_ms
                     or at-b.event_ms > policy.max_quote_age_ms):
                 return None
             return b

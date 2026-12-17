@@ -8,6 +8,7 @@ from typing import Any
 
 from .apex_acquisition import InstrumentBinding, plan_acquisition
 from .apex_attestation import TrustKey
+from .apex_disk_admission import validate
 from .apex_download import DownloadReport, DownloadRow, PurchaseApproval
 from .apex_execution_gap import compare as execution_gap
 from .apex_execution_markout import MarkoutPolicy, analyze
@@ -46,7 +47,9 @@ def _campaign(raw: dict[str, Any]) -> Campaign:
 
 
 def execute(mode: str, d: dict[str, Any], keys: dict[str, TrustKey],
-            journal: Path | None = None) -> object:
+            journal: Path | None = None, artifacts: Path | None = None) -> object:
+    if artifacts is not None and mode != "lineage":
+        raise ValueError("artifact root only used for lineage")
     if mode == "snapshot":
         _scope(d, {"journal_audit", "snapshot", "claim", "audit_claim", "now_ms", "max_age_ms"})
         if journal is None:
@@ -111,9 +114,14 @@ def execute(mode: str, d: dict[str, Any], keys: dict[str, TrustKey],
             download = DownloadReport(rows=tuple(DownloadRow(**r) for r in raw.pop("rows")), **raw)
             receipt, custodian = _claim(d["receipt_claim"], keys)
             lc, reviewer = _claim(d["lineage_claim"], keys)
-            return lineage(acquisition, PurchaseApproval(**d["approval"]), download, admission,
-                           tuple(Conversion(**r) for r in d["conversions"]), receipt, custodian,
-                           lc, reviewer)
+            approval = PurchaseApproval(**d["approval"])
+            conversions = tuple(Conversion(**r) for r in d["conversions"])
+            result = lineage(acquisition, approval, download, admission, conversions,
+                             receipt, custodian, lc, reviewer)
+            if artifacts is not None:
+                return validate(artifacts, result, approval, download, admission, conversions,
+                                tuple(NativeRecord(**r) for r in d["records"]))
+            return result
         report = run_paths(plan, admission, NativePolicy(**d["native_policy"]),
                            tuple(RunnerPolicy(**r) for r in d["policies"]), d["size"])
         v = dict(d["regime"])
@@ -180,6 +188,7 @@ def main() -> None:
     parser.add_argument("mode", choices=("snapshot", "markout", "regimes", "lineage",
                                          "marginal", "retirement", "gap"))
     parser.add_argument("--journal", type=Path)
+    parser.add_argument("--artifacts", type=Path)
     for option in ("input", "trust", "out"):
         parser.add_argument("--"+option, type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)
@@ -198,7 +207,7 @@ def main() -> None:
         keys[k.key_id] = k
     if not 1 <= len(keys) <= 64:
         raise ValueError("trust registry bound")
-    result = execute(args.mode, data, keys, args.journal)
+    result = execute(args.mode, data, keys, args.journal, args.artifacts)
     fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as out:
         out.write(canonical_json(result)+"\n")

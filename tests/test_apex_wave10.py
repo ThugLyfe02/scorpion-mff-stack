@@ -211,3 +211,60 @@ class GapTests(unittest.TestCase):
 
         self.assertEqual(check(False).total_gap_cents, -1000)
         self.assertIsNone(check(True).total_gap_cents)
+
+
+class DiskTests(unittest.TestCase):
+    def test_local_artifact_replay_and_tampering(self):
+        import hashlib
+
+        from test_apex_wave6 import native_admit, native_fixture
+
+        from scorpion.apex_acquisition import Acquisition, Request
+        from scorpion.apex_disk_admission import validate
+        from scorpion.apex_download import DownloadReport, DownloadRow, PurchaseApproval
+        from scorpion.apex_historical_lineage import Conversion, reconcile
+        from scorpion.apex_native import NS
+        from scorpion.apex_vendor import REQUIRED, normalize_csv
+
+        plan = native_fixture()[0]
+        request = Request("c"*64, "MNQH2027", 2, "mbp-1", 90, 120, ("call-1",))
+        raw = b"synthetic dbn bytes; no claim of real DBN"
+        converter = b"# synthetic conversion artifact; not executed"
+        csv = (",".join(REQUIRED)+"\n1,1,2,5,100000000,101000000,128,0,"
+               "250000000,500000000,10,11\n").encode()
+        hashes = tuple(hashlib.sha256(x).hexdigest() for x in (raw, csv, converter))
+        export = normalize_csv(csv, hashes[1], "segment", request.symbol, 1, 2, 90*NS,
+                               120*NS, 1, HEX)
+        admitted = native_admit(plan, (export.segment,), export.records)
+        av = (stable_hash(plan), HEX, HEX, (request,), (), 30, 30)
+        acq = Acquisition(*av, stable_hash(("apex-acquisition-v1", av)))
+        approval = PurchaseApproval("c", acq.report_sha256, HEX, 800, 1000, 100,
+                                    10000, True)
+        row = DownloadRow(request.identity, "DOWNLOADED_UNREVIEWED", 10, hashes[0], len(raw))
+        dv = (stable_hash(approval), (row,), "DOWNLOADS_UNREVIEWED")
+        download = DownloadReport(*dv, stable_hash(("apex-download-v1", dv)))
+        conversions = (Conversion(request.identity, export.segment.identity, *hashes),)
+        cu, md = key("CUSTODIAN", "cu"), key("MARKET_DATA_REVIEWER", "md")
+        rc = sign(cu, "apex-historical-receipt", 400,
+                  stable_hash((acq.report_sha256, approval, download.report_sha256)))
+        lc = sign(md, "apex-historical-conversion", 500,
+                  stable_hash((download.report_sha256, admitted.report_sha256, conversions)))
+        lineage = reconcile(acq, approval, download, admitted, conversions, rc, cu[1], lc, md[1])
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            folder = root/acq.report_sha256
+            folder.mkdir(mode=0o700)
+            slot = folder/request.identity
+            slot.mkdir(mode=0o700)
+            for name, content in (("capture.dbn.zst", raw), ("normalized.csv", csv),
+                                  ("converter.py", converter)):
+                file = slot/name
+                file.write_bytes(content)
+                file.chmod(0o600)
+            args = (root, lineage, approval, download, admitted, conversions, export.records)
+            result = validate(*args)
+            self.assertEqual(result.reconstructed_records, 1)
+            self.assertFalse(result.verifies_dbn_conversion)
+            (slot/"normalized.csv").write_bytes(csv+b"\n")
+            with self.assertRaises(ValueError):
+                validate(*args)
