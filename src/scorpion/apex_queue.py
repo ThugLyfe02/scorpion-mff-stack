@@ -101,17 +101,17 @@ def analyze_queue(plan: Plan, tape: tuple[Quote, ...], coverage: tuple[TradeCove
     if len(declared) != len(coverage) or not set(declared) <= set(registry):
         raise ValueError("queue coverage identity")
     groups: dict[str, list[TradePrint]] = {s: [] for s in declared}
-    for symbol, c in declared.items():
-        contract = registry[symbol]
-        if not contract.start_ms <= c.start_ms < c.end_ms <= contract.end_ms:
+    for declared_symbol, declaration in declared.items():
+        contract = registry[declared_symbol]
+        if not contract.start_ms <= declaration.start_ms < declaration.end_ms <= contract.end_ms:
             raise ValueError("coverage outside contract")
     for p in prints:
         if p.symbol not in groups:
             raise ValueError("undeclared trade")
-        c = declared[p.symbol]
+        declaration = declared[p.symbol]
         bucket = groups[p.symbol]
         if (p.sequence != len(bucket)+1
-                or not c.start_ms <= p.event_ms <= p.received_ms < c.end_ms
+                or not declaration.start_ms <= p.event_ms <= p.received_ms < declaration.end_ms
                 or (bucket and (p.event_ms < bucket[-1].event_ms
                                 or p.received_ms < bucket[-1].received_ms))):
             raise ValueError("trade sequence or clock")

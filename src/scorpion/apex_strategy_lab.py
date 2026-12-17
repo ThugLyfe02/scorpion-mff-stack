@@ -424,20 +424,21 @@ def analyze_lab(plan: Plan, tape: tuple[Quote, ...], frontier: FrontierReport,
     if set(exit_rows) != expected or len(exit_rows) != len(exit_report.outcomes):
         raise ValueError("exit report roster")
     exit_groups: dict[tuple[str, str, str, str, int], list[Observation]] = defaultdict(list)
-    for r in exit_report.outcomes:
-        if r.signal not in by_id or r.delay_ms != 0 or r.policy == "HOLD":
+    for outcome in exit_report.outcomes:
+        if outcome.signal not in by_id or outcome.delay_ms != 0 or outcome.policy == "HOLD":
             continue
-        if not r.root.startswith("M") and r.policy.startswith("SPLIT"):
+        if not outcome.root.startswith("M") and outcome.policy.startswith("SPLIT"):
             continue
-        m = by_id[r.signal]
-        b = exit_rows[(r.signal, r.root, "HOLD", 0, r.stress_ticks)]
-        net2 = 2*r.net_cents if r.net_cents is not None else None
+        m = by_id[outcome.signal]
+        b = exit_rows[(outcome.signal, outcome.root, "HOLD", 0, outcome.stress_ticks)]
+        net2 = 2*outcome.net_cents if outcome.net_cents is not None else None
         base2 = 2*b.net_cents if b.net_cents is not None else None
         if m.regime == "UNMAPPED" or m.partition == "PURGED":
             net2 = base2 = None
-        exit_groups[(m.partition, r.root, r.policy, m.regime, r.stress_ticks)].append(
-            Observation(r.signal, m.family, m.partition, m.session, m.regime,
-                        r.policy, r.stress_ticks, net2, base2))
+        key = (m.partition, outcome.root, outcome.policy, m.regime, outcome.stress_ticks)
+        exit_groups[key].append(
+            Observation(outcome.signal, m.family, m.partition, m.session, m.regime,
+                        outcome.policy, outcome.stress_ticks, net2, base2))
     exits = tuple(ExitContrast(part, root, arm, regime, stress, _score(arm, stress, vals, cap))
                   for (part, root, arm, regime, stress), vals in sorted(exit_groups.items()))
     # Evaluate only the train-selected candidate and baseline on holdout.
