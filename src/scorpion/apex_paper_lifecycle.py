@@ -158,7 +158,7 @@ class Audit:
 
 
 class _State:
-    def __init__(self, campaign: Campaign) -> None:
+    def __init__(self, campaign: Campaign, approval_ms: int) -> None:
         self.campaign = campaign
         self.pin = stable_hash(campaign)
         self.orders: dict[str, Order] = {}
@@ -173,7 +173,7 @@ class _State:
         self.frozen = False
         self.peak = 0
         self.last_ms = campaign.starts_ms
-        self.last_signed_ms = campaign.starts_ms
+        self.last_signed_ms = approval_ms
         self.head = GENESIS
         self.sequence = 0
 
@@ -331,7 +331,7 @@ def _read(db: sqlite3.Connection, campaign: Campaign, approval: Claim,
         (_binding(campaign, approval, reviewer, observer),)
     ]:
         raise ValueError("journal binding")
-    state = _State(campaign)
+    state = _State(campaign, approval.signed_ms)
     heads = [GENESIS]
     rows = db.execute("SELECT seq,event,claim,digest FROM events ORDER BY seq LIMIT ?",
                       (MAX_EVENTS+1,)).fetchall()
