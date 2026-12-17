@@ -8,6 +8,8 @@ from typing import Any
 
 from .apex_attestation import TrustKey
 from .apex_capture_atlas import atlas
+from .apex_delay_decisions import Decision, Policy
+from .apex_delay_decisions import evaluate as delay_review
 from .apex_futures_cli import _read
 from .apex_native import NativePolicy, NativeRecord, Segment, admit_native
 from .apex_overlap_audit import OverlapPolicy, analyze
@@ -24,7 +26,8 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
     extras = {"atlas": {"quantity"}, "repair": {"quantity", "repair"},
               "integrity": {"policies"},
               "fragility": {"policies", "fragility", "seal", "review"},
-              "overlap": {"policies", "overlap", "seal", "review"}}
+              "overlap": {"policies", "overlap", "seal", "review"},
+              "delay": {"policies", "delay", "decisions", "observation", "seal", "review"}}
     _scope(data, common | extras[mode])
     plan = _plan(data["plan"])
     capture, reviewer = _claim(data["capture_claim"], keys)
@@ -42,6 +45,15 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
         return checked
     seal, custodian = _claim(data["seal"], keys)
     proof, researcher = _claim(data["review"], keys)
+    if mode == "delay":
+        d = dict(data["delay"])
+        policy = Policy(sessions=tuple(Session(**dict(s, signals=tuple(s["signals"])))
+                                       for s in d.pop("sessions")),
+                        costs_cents_per_contract=tuple(d.pop("costs_cents_per_contract")), **d)
+        obs, observer = _claim(data["observation"], keys)
+        return delay_review(plan, report, checked, policy,
+                            tuple(Decision(**r) for r in data["decisions"]),
+                            seal, custodian, obs, observer, proof, researcher)
     if mode == "overlap":
         return analyze(plan, report, checked, OverlapPolicy(**data["overlap"]),
                        seal, custodian, proof, researcher)
@@ -55,7 +67,8 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("atlas", "integrity", "fragility", "overlap", "repair"))
+    parser.add_argument("mode", choices=("atlas", "integrity", "fragility",
+                                        "overlap", "repair", "delay"))
     for option in ("input", "trust", "out"):
         parser.add_argument("--"+option, type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)
