@@ -19,6 +19,7 @@ from scorpion.apex_acquisition import (
     review_budget,
 )
 from scorpion.apex_attestation import Claim, TrustKey, signing_bytes
+from scorpion.apex_evidence_envelope import ExactMean
 from scorpion.apex_paper_evidence import AccountRule, Intent, Journal, PaperFill, qualify_paper
 from scorpion.apex_readiness import ReadinessPolicy, assess_readiness
 from scorpion.apex_roster import (
@@ -30,6 +31,8 @@ from scorpion.apex_roster import (
     inspect_sources,
 )
 from scorpion.apex_sealed_lab import (
+    LockedCell,
+    LockedReport,
     Release,
     Seal,
     commitment,
@@ -334,6 +337,32 @@ class ReadinessTests(unittest.TestCase):
         self.assertIn("PAPER_SAMPLE_FLOOR", packet.blockers)
         self.assertEqual(packet.disposition, "BLOCKED")
         self.assertFalse(packet.authorizes_promotion)
+
+    def test_positive_synthetic_packet_still_has_no_promotion_authority(self):
+        # Hand-constructed normalized holdout fixture tests packet logic only.
+        cell = LockedCell(0, 2, 2, 0, 4000, 2000, ExactMean(2000, 2), ExactMean(2000, 2),
+                          "NO_OBSERVED_BREACH", "NO_OBSERVED_BREACH", 100, 100)
+        values = (HEX, HEX, HEX, "CANDIDATE", (cell,), HEX)
+        holdout = LockedReport(*values, stable_hash(("apex-locked-holdout-v1", values)))
+        journal, intents, fills, rule, observer, reviewer = paper_fixture()
+        second = replace(intents[0], identity="second", created_ms=210, expires_ms=390)
+        intents = (*intents, second)
+        fills = (*fills, *(replace(f, fill_id="second-"+f.fill_id, order_id="second-"+f.order_id,
+                                   intent="second", executed_ms=f.executed_ms+100,
+                                   received_ms=f.received_ms+100) for f in fills))
+        journal = replace(journal, strategy_evidence_sha256=holdout.report_sha256,
+                          intent_sha256=stable_hash(intents), declared_fills=len(fills),
+                          broker_net_cents=6200)
+        paper = paper_result(journal, intents, fills, rule, observer, reviewer)
+        custodian = key("CUSTODIAN", "holdout")
+        packet = assess_readiness(holdout, paper, ReadinessPolicy(2, 2, 10000),
+                                  sign(custodian, "apex-holdout-review", 3300, holdout.report_sha256),
+                                  custodian[1],
+                                  sign(observer, "apex-paper-review", 3400, paper.report_sha256),
+                                  observer[1])
+        self.assertEqual(packet.disposition, "DESCRIPTIVE_EVIDENCE_READY_FOR_HUMAN_REVIEW")
+        self.assertFalse(packet.authorizes_promotion)
+        self.assertFalse(packet.authorizes_orders)
 
     def test_unrelated_paper_report_refused(self):
         args, _, _, _, custodian, _ = cohort_fixture()

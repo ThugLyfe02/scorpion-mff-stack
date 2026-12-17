@@ -103,8 +103,8 @@ def plan_acquisition(plan: Plan, bindings: tuple[InstrumentBinding, ...],
         if not c.start_ms <= b.start_ms < b.end_ms <= c.end_ms:
             raise ValueError("binding outside contract")
         id_windows[b.instrument_id].append(b)
-    for values in id_windows.values():
-        ordered = sorted(values, key=lambda b: b.start_ms)
+    for binding_windows in id_windows.values():
+        ordered = sorted(binding_windows, key=lambda item: item.start_ms)
         if any(a.end_ms > b.start_ms for a, b in zip(ordered, ordered[1:], strict=False)):
             raise ValueError("ambiguous vendor instrument ID")
     spans: dict[str, list[tuple[int, int, str]]] = defaultdict(list)
@@ -136,14 +136,15 @@ def plan_acquisition(plan: Plan, bindings: tuple[InstrumentBinding, ...],
             unmerged += end-start
     requests: list[Request] = []
     merged_time = 0
-    for symbol, values in sorted(spans.items()):
-        values.sort()
+    for symbol, intervals in sorted(spans.items()):
+        intervals.sort()
         merged: list[tuple[int, int, tuple[str, ...]]] = []
-        for start, end, signal in values:
+        for start, end, signal in intervals:
             if merged:
-                a, b, ids = merged[-1]
-                if start <= b+policy.merge_gap_ms and max(b, end)-a <= policy.max_window_ms:
-                    merged[-1] = (a, max(b, end), (*ids, signal))
+                prior_start, prior_end, ids = merged[-1]
+                if (start <= prior_end+policy.merge_gap_ms
+                        and max(prior_end, end)-prior_start <= policy.max_window_ms):
+                    merged[-1] = (prior_start, max(prior_end, end), (*ids, signal))
                     continue
             merged.append((start, end, (signal,)))
         for start, end, ids in merged:
