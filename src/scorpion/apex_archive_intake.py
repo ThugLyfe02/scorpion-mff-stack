@@ -22,7 +22,7 @@ MAX_MEMBER = 16_000_000
 @dataclass(frozen=True, slots=True)
 class ArchiveInventory:
     archive_sha256: str
-    member_sha256: str
+    members: tuple[tuple[str, str], ...]
     inventory_sha256: str
     total_rows: int
     in_scope: int
@@ -44,10 +44,11 @@ def _safe_name(name: str) -> bool:
             and "\\" not in name and "\x00" not in name)
 
 
-def inventory(path: Path, pin: str, member: str) -> ArchiveInventory:
+def inventory_members(path: Path, pin: str, members: tuple[str, ...]) -> ArchiveInventory:
     digest(pin)
-    if not _safe_name(member) or not member.endswith(".csv"):
-        raise ValueError("explicit safe CSV member required")
+    if (not 1 <= len(members) <= 64 or len(set(members)) != len(members)
+            or any(not _safe_name(m) or not m.endswith(".csv") for m in members)):
+        raise ValueError("explicit unique safe CSV members required")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         mode = os.fstat(stream.fileno())
@@ -62,32 +63,42 @@ def inventory(path: Path, pin: str, member: str) -> ArchiveInventory:
         if (not 1 <= len(infos) <= 10000 or len({x.filename for x in infos}) != len(infos)
                 or any(not _safe_name(x.filename) for x in infos)):
             raise ValueError("archive member roster")
-        item = archive.getinfo(member)
-        # Only the explicit member is read; no other bytes are decompressed.
-        if (item.is_dir() or stat.S_ISLNK(item.external_attr >> 16)
-                or not 0 < item.file_size <= MAX_MEMBER or item.flag_bits & 1):
-            raise ValueError("invalid or encrypted CSV member")
-        with archive.open(item) as stream:
-            content = stream.read(MAX_MEMBER+1)
-        if len(content) != item.file_size:
-            raise ValueError("member size mismatch")
-    source_hash = hashlib.sha256(content).hexdigest()
-    source = inspect_sources((SourceFile(PurePosixPath(member).name, source_hash, content),))
+        sources: list[SourceFile] = []
+        total_bytes = 0
+        for member in sorted(members):
+            item = archive.getinfo(member)
+            # Only the explicit members are read; no other bytes are decompressed.
+            if (item.is_dir() or stat.S_ISLNK(item.external_attr >> 16)
+                    or not 0 < item.file_size <= MAX_MEMBER or item.flag_bits & 1
+                    or total_bytes+item.file_size > MAX_ARCHIVE):
+                raise ValueError("invalid, oversized or encrypted CSV member")
+            with archive.open(item) as stream:
+                content = stream.read(MAX_MEMBER+1)
+            if len(content) != item.file_size:
+                raise ValueError("member size mismatch")
+            total_bytes += len(content)
+            source_hash = hashlib.sha256(content).hexdigest()
+            sources.append(SourceFile(PurePosixPath(member).name, source_hash, content))
+    source = inspect_sources(tuple(sources))
     clocks = tuple(sorted(Counter(row.clock_status for row in source.candidates).items()))
-    values = (pin, source_hash, source.report_sha256, source.total_rows, len(source.candidates),
+    values = (pin, source.files, source.report_sha256, source.total_rows, len(source.candidates),
               source.out_of_scope, source.counts, clocks, source.correlated_groups,
               source.correlated_rows, 0)
-    return ArchiveInventory(*values, stable_hash(("apex-archive-inventory-v1", values)))
+    return ArchiveInventory(*values, stable_hash(("apex-archive-inventory-v2", values)))
+
+
+def inventory(path: Path, pin: str, member: str) -> ArchiveInventory:
+    return inventory_members(path, pin, (member,))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", required=True, type=Path)
     parser.add_argument("--archive-sha256", required=True)
-    parser.add_argument("--member", required=True)
+    parser.add_argument("--member", required=True, action="append")
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    report = inventory(args.archive, args.archive_sha256, args.member)
+    report = inventory_members(args.archive, args.archive_sha256, tuple(args.member))
     fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(canonical_json(report)+"\n")

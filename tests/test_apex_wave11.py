@@ -234,3 +234,24 @@ class ArchiveTests(unittest.TestCase):
             pin = hashlib.sha256(path.read_bytes()).hexdigest()
             with self.assertRaises(ValueError):
                 inventory(path, pin, "private/calls.csv")
+
+    def test_combined_explicit_members_reject_duplicate_source(self):
+        import hashlib
+        import tempfile
+        import zipfile
+        from pathlib import Path
+
+        from test_apex_wave5 import source
+
+        from scorpion.apex_archive_intake import inventory_members
+
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)/"archive.zip"
+            content = source().content
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("a.csv", content)
+                z.writestr("b.csv", content)
+            path.chmod(0o600)
+            pin = hashlib.sha256(path.read_bytes()).hexdigest()
+            with self.assertRaises(ValueError):
+                inventory_members(path, pin, ("a.csv", "b.csv"))

@@ -103,3 +103,9 @@ Archive display-time precision is not original Discord receipt evidence;
 no signals are admitted. Original source exports and output inventory remain
 private, outside Git. Large market-data archives use a separately approved
 source-specific intake workflow.
+
+Repeat `--member` for each canonical export in a single archive. The
+combined inventory rejects duplicate member selections, duplicate source
+basenames and byte-identical source files. It counts correlations across
+the selected exports. Exclude backups and historical subsets unless an
+independent reviewer has resolved their relationship to the canonical file.
