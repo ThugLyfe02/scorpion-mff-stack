@@ -125,7 +125,8 @@ def validate(root: Path, lineage: HistoricalReport, approval: PurchaseApproval,
                 export = normalize_csv(csv, s.original_export_sha256, s.identity, s.symbol,
                                        s.publisher_id, s.instrument_id, s.start_ns, s.end_ns,
                                        s.declared_records, s.definition_sha256)
-                if (export.segment != s or export.records != tuple(record_groups.get(s.identity, []))):
+                if (export.segment != s
+                        or export.records != tuple(record_groups.get(s.identity, []))):
                     raise ValueError("normalized replay mismatch")
                 normalized_bytes += size
                 exports += 1
