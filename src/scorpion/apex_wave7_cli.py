@@ -8,6 +8,7 @@ from typing import Any
 
 from .apex_acquisition import InstrumentBinding, plan_acquisition
 from .apex_attestation import TrustKey
+from .apex_crowding import CapacityPolicy, CohortArrival, capacity_stress
 from .apex_equivalence import Exposure, MatchPolicy, PairedObservation, match_exposure
 from .apex_futures import Contract
 from .apex_futures_cli import _read
@@ -52,6 +53,17 @@ def execute(mode: str, data: dict[str, Any], directory: Path,
         return match_exposure(Exposure(**data["exposure"]), Contract(**data["contract"]),
                               tuple(PairedObservation(**r) for r in data["observations"]),
                               MatchPolicy(**data["policy"]))
+    if mode == "capacity":
+        _scope(data, {"plan", "segments", "records", "claim", "native_policy", "cohorts",
+                      "capacity_policy"})
+        plan = _plan(data["plan"])
+        claim, reviewer = _claim(data["claim"], keys)
+        admission = admit_native(plan.contracts, tuple(Segment(**r) for r in data["segments"]),
+                                 tuple(NativeRecord(**r) for r in data["records"]),
+                                 claim, reviewer)
+        return capacity_stress(plan, admission, NativePolicy(**data["native_policy"]),
+                               tuple(CohortArrival(**r) for r in data["cohorts"]),
+                               CapacityPolicy(**data["capacity_policy"]))
     common = {"plan", "segments", "records", "claim", "native_policy", "policies", "size"}
     _scope(data, common if mode == "runners" else common | {"sessions", "account_policy",
                                                            "arm", "delay", "stress"})
@@ -73,7 +85,8 @@ def execute(mode: str, data: dict[str, Any], directory: Path,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("csv", "metadata", "equivalence", "runners", "account"))
+    parser.add_argument("mode", choices=("csv", "metadata", "equivalence", "runners", "account",
+                                         "capacity"))
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--input-sha256", required=True)
     parser.add_argument("--out", required=True, type=Path)
@@ -87,7 +100,7 @@ def main() -> None:
     if data.pop("authority", None) != "RESEARCH_ONLY":
         raise ValueError("research only")
     keys: dict[str, TrustKey] = {}
-    if args.mode in ("runners", "account"):
+    if args.mode in ("runners", "account", "capacity"):
         if args.trust is None or args.trust_sha256 is None:
             raise ValueError("pinned trust required")
         trust = _read(args.trust, args.trust_sha256, 64 << 10)

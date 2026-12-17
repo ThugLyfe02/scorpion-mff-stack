@@ -80,3 +80,16 @@ report. The metadata adapter and normalization are not actual live integration
 verification; test fake endpoints and synthetic BBO paths are labeled as such.
 
 Local: PYTHONPATH=src:tests python -m unittest discover -s tests -p 'test_apex*.py' -q
+
+## Subscriber-capacity stress
+The capacity command reconstructs signed capture admission and compares
+predeclared follower cohorts (delay, accounts, contracts per account) against
+a configurable fraction of first subsequent visible BBO size. Same-side
+arrivals across signals/cohorts sharing one observed quote compete for one
+capacity budget, with deterministic whole-account allocations. Unknown
+coverage/late arrivals remain unknown. This is not queue rank, actual fill,
+market impact, or a hard capacity guarantee; successive observed quotes may
+contain the same resting liquidity, and hypothetical flow changes the book.
+Treat these as sensitivity diagnostics, not subscriber limits.
+CLI capacity: plan, segments, records, claim, native_policy, cohorts,
+capacity_policy; separately pinned trust required.

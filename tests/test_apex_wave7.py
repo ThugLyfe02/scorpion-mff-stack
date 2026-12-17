@@ -199,3 +199,34 @@ class EntrypointTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "network opt-in"):
             execute("metadata", dict(plan=None, bindings=None, policy=None, max_requests=1),
                     Path("."), {})
+
+
+class CapacityTests(unittest.TestCase):
+    def test_same_quote_competing_cohorts(self):
+        from scorpion.apex_crowding import CapacityPolicy, CohortArrival, capacity_stress
+
+        plan, _, _, segments, records, p = native_fixture()
+        admission = native_admit(plan, segments, records)
+        cohorts = (CohortArrival("a", 0, 100, 1), CohortArrival("b", 0, 100, 1))
+        report = capacity_stress(plan, admission, p, cohorts, CapacityPolicy("MICRO", 5000, 0,
+                                                                            20*NS))
+        a, b = report.results
+        self.assertEqual(a.quote_ns, b.quote_ns)
+        self.assertEqual(b.prior_allocated_contracts, a.allocated_accounts)
+        self.assertLessEqual(report.allocated_accounts, a.visible_contracts//2)
+        self.assertEqual(report.requested_accounts, 200)
+        self.assertFalse(report.verifies_real_capacity)
+
+    def test_late_and_invalid_segment_are_unknown(self):
+        from scorpion.apex_crowding import CapacityPolicy, CohortArrival, capacity_stress
+
+        plan, _, _, segments, records, p = native_fixture()
+        admission = native_admit(plan, segments, records)
+        report = capacity_stress(plan, admission, p, (CohortArrival("late", 1000*NS, 100, 1),),
+                                 CapacityPolicy("MICRO", 5000, 0, 20*NS))
+        self.assertEqual(report.unknown_accounts, 100)
+        self.assertIsNone(report.results[0].allocated_accounts)
+        admission = native_admit(plan, segments, records[:-1])
+        report = capacity_stress(plan, admission, p, (CohortArrival("now", 0, 100, 1),),
+                                 CapacityPolicy("MICRO", 5000, 0, 20*NS))
+        self.assertEqual(report.unknown_accounts, 100)
