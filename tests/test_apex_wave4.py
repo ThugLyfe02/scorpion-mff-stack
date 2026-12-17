@@ -200,7 +200,8 @@ class LabTests(unittest.TestCase):
         self.assertEqual((gene.eligible, gene.common), (2, 2))
         self.assertEqual(gene.variance_right_numerator, 0)
         self.assertTrue(any(v.root == "MNQ" and v.policy == "SPLIT_TRAIL" for v in r.exit_contrasts))
-        self.assertFalse(any(v.root == "NQ" and v.policy.startswith("SPLIT") for v in r.exit_contrasts))
+        self.assertFalse(any(v.root == "NQ" and v.policy.startswith("SPLIT")
+                             for v in r.exit_contrasts))
 
     def test_missing_quote_unknown_regret_and_capital(self):
         plan, tape, fp, windows, candidates, policy = lab_fixture()
@@ -240,7 +241,8 @@ class LabTests(unittest.TestCase):
                                   "candidates": [asdict(c) for c in candidates]},
                     option_transfer={"policy": asdict(TransferPolicy(10, 8000, 1000)),
                                      "observations": [asdict(x) for x in options()]},
-                    queue_study={"policy": asdict(QueuePolicy(0, 30, 2)), "coverage": [], "prints": []})
+                    queue_study={"policy": asdict(QueuePolicy(0, 30, 2)),
+                                 "coverage": [], "prints": []})
         with tempfile.TemporaryDirectory() as d:
             p, t = Path(d)/"plan", Path(d)/"tape"
             p.write_text(json.dumps(data))

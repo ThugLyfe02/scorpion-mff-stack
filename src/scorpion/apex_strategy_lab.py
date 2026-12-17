@@ -241,7 +241,8 @@ def _selection(train: tuple[Observation, ...], candidates: tuple[Candidate, ...]
     for c in candidates:
         checks = [v for v in training_capital if v.candidate == c.name]
         if (len(checks) != len(stresses)
-                or any(v.status not in ("NO_OBSERVED_BREACH", "NO_MODELED_POSITIONS") for v in checks)):
+                or any(v.status not in ("NO_OBSERVED_BREACH", "NO_MODELED_POSITIONS")
+                       for v in checks)):
             continue
         cells = [v for v in scores if v.candidate == c.name]
         bounds: list[Fraction] = []
@@ -353,7 +354,9 @@ def analyze_lab(plan: Plan, tape: tuple[Quote, ...], frontier: FrontierReport,
                     value = None
                 obs.append(Observation(m.signal, m.family, m.partition, m.session, m.regime,
                                        c.name, stress, value, base))
-    def capital_for(partition: str, specs: list[tuple[str, str, str, int]]) -> tuple[CapitalCheck, ...]:
+    def capital_for(partition: str, specs: list[tuple[str, str, str, int]]) -> tuple[
+        CapitalCheck, ...
+    ]:
         ids = {m.signal for m in memberships if m.partition == partition}
         if not ids or any(m.regime == "UNMAPPED" for m in memberships if m.signal in ids):
             return ()
@@ -445,5 +448,6 @@ def analyze_lab(plan: Plan, tape: tuple[Quote, ...], frontier: FrontierReport,
     capital = capital_for("HOLDOUT", specs)
     material = (frontier.report_sha256, exit_report.report_sha256,
                 stable_hash((windows, candidates, policy)), memberships, tuple(obs),
-                selection, holdout, regimes, tuple(regrets), genealogy, exits, training_capital, capital)
+                selection, holdout, regimes, tuple(regrets), genealogy, exits,
+                training_capital, capital)
     return LabReport(*material, stable_hash(("apex-strategy-lab-v1", material)))

@@ -140,7 +140,8 @@ def analyze_queue(plan: Plan, tape: tuple[Quote, ...], coverage: tuple[TradeCove
                 # Require the price not to change even during insertion latency.
                 q = _snapshot(book, decision, plan, c, 0)
                 anchor = _snapshot(book, insertion, plan, c, 0)
-                if q is not None and anchor is not None and cov.start_ms <= decision and end < cov.end_ms:
+                if (q is not None and anchor is not None
+                        and cov.start_ms <= decision and end < cov.end_ms):
                     limit = q.bid if s.side == 1 else q.ask
                     lo, hi = book.after(q.received_ms), book.after(end)
                     path = book.quotes[lo:hi]
