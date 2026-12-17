@@ -148,7 +148,7 @@ def analyze_titan(plan: Plan, tape: tuple[Quote, ...], report: FrontierReport,
     if len(schedule) > 100_000:
         raise ValueError("portfolio mark roster bound")
     active: dict[str, Position] = {}
-    marks = []
+    marks: list[Mark] = []
     closed = peak = max_active = worst = 0
     breach = None
     for now in sorted(schedule):
