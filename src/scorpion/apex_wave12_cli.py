@@ -12,8 +12,8 @@ from .apex_campaign_dossier import Policy, assess
 from .apex_evidence_frontier import quote_coverage, receipt_queue
 from .apex_futures_cli import _read
 from .apex_paper_bridge import IntegratedPaper
-from .apex_paper_lifecycle import Audit
 from .apex_paper_evidence import PaperFill
+from .apex_paper_lifecycle import Audit
 from .apex_provider_reconcile import Comparison, Position, Snapshot, Working
 from .apex_receipt_bridge import BridgeReport
 from .apex_wave5_cli import _claim, _inventory, _plan, _policy, _scope
