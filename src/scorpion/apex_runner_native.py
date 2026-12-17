@@ -268,7 +268,9 @@ class AccountReport:
 
 
 def account_survival(report: RunnerReport, sessions: tuple[Session, ...], policy: AccountPolicy,
-                     arm: str, delay: int, stress: int) -> AccountReport:
+                     arm: str, delay: int, stress: int, stop_on_target: bool = True) -> AccountReport:
+    if type(stop_on_target) is not bool:
+        raise ValueError("stop-on-target flag")
     raw = (report.plan_sha256, report.admission_sha256, report.policy_sha256, report.paths)
     if report.report_sha256 != stable_hash(("apex-native-runners-v1", raw)):
         raise ValueError("runner report digest")
@@ -324,8 +326,12 @@ def account_survival(report: RunnerReport, sessions: tuple[Session, ...], policy
         if (equity >= policy.target_cents and len(results) >= policy.minimum_sessions
                 and largest_day*10_000 <= equity*policy.consistency_bps):
             status = "MODELED_TARGET"
-            break
+            if stop_on_target:
+                break
+        else:
+            status = "TARGET_NOT_REACHED"
     final = None if status in ("MODELED_BREACH", "UNKNOWN_OR_OVERLAPPING_PATH") else equity
-    result = (report.report_sha256, stable_hash((sessions, policy, arm, delay, stress)),
+    result = (report.report_sha256, stable_hash((sessions, policy, arm, delay, stress,
+                                     stop_on_target)),
               tuple(results), status, final)
     return AccountReport(*result, stable_hash(("apex-account-survival-v1", result)))
