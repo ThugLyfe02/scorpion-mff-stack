@@ -85,3 +85,39 @@ or actual paper/live trades have been executed.
 
 ## Regression
 PYTHONPATH=src:tests python -m unittest discover -s tests -p 'test_apex*.py' -q
+
+## Session-family inference: no free discoveries
+
+The separate `inference` mode reconstructs native execution paths from the
+signed capture, fixed runner policies, and plan; it never reads or writes the
+paper journal. Bind a `Family` containing the complete directional roster,
+4–16 ordered nonoverlapping sessions, one baseline, up to 16 candidate/stress
+cells, one delay, the predetermined clipping bound, and threshold. A custodian
+signs the family digest under `apex-session-family-seal` before a distinct
+researcher signs the family/runner-report digest under
+`apex-session-family-observation`. Signature times are assertions, not
+trusted timestamping or proof of secrecy.
+
+For each matched signal, subtract the baseline net cents from the candidate
+net cents at equal entry quantity, dated contract, delay and stress. Clip at
+the prespecified symmetric bound; sum within sessions. Enumerate all 2^S
+session sign vectors using Gray-code incremental updates. The same sign vector
+applies to every cell. Report exact rational one-sided raw and joint max-stat
+adjusted tail fractions. Missing modeled paths disable all tests and retain
+full-roster clipped-mean identification bounds. A missing declared row instead
+rejects malformed evidence. No optimization or promotion occurs.
+
+The test is conditional on independent sessions and joint sign symmetry under
+the joint null. Neither is established by this code. Mixed-null strong
+family-wise error control, market drift, serial dependence, repeated family
+selection, and out-of-sample generalization are not established. The
+comparison is clipped and based on modeled execution, not actual ROI.
+A threshold crossing is not a trading signal. Preregister the entire family,
+including stress and clipping policy, with an independent custodian; use a
+separate untouched campaign for external replication.
+
+Run `python -m scorpion.apex_wave9_cli inference` with the same pinned
+`--input`, `--input-sha256`, `--trust`, `--trust-sha256`, and `--out`
+options but no journal. Input fields are plan, segments, records, capture_claim,
+native_policy, policies, size, family, seal and observation_claim, plus
+authority RESEARCH_ONLY. Use a new private output location.

@@ -241,3 +241,74 @@ class BridgeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 add(path, args, None, "RESERVE", "entry", 215)
             self.assertEqual(audit(path, c, approval, r[1], o[1]).sequence, 0)
+
+
+class InferenceTests(unittest.TestCase):
+    @staticmethod
+    def fixture():
+        from test_apex_wave6 import native_fixture
+        from test_apex_wave7 import runners
+
+        from scorpion.apex_native import NS
+        from scorpion.apex_runner_native import Session
+        from scorpion.apex_session_inference import Family
+
+        plan = native_fixture()[0]
+        report = runners()
+        plan = replace(plan, signals=tuple(replace(plan.signals[0], identity=f"s{i}",
+                       event_ms=100+1000*i, received_ms=110+1000*i) for i in range(8)))
+        paths = tuple(replace(row, signal=f"s{i}", marks=tuple(
+                      replace(m, ns=m.ns+1000*i*NS) for m in row.marks))
+                      for i in range(8) for row in report.paths)
+        report = replace(report, plan_sha256=stable_hash(plan), paths=paths)
+        report = InferenceTests.rehash(report)
+        family = Family("family", stable_hash(plan), report.policy_sha256,
+                        tuple(Session(f"ses{i}", (80+1000*i)*NS, (220+1000*i)*NS,
+                                      (f"s{i}",)) for i in range(8)),
+                        "split", ("base",), 0, (0, 1), 10000, 500)
+        return plan, report, family
+
+    @staticmethod
+    def rehash(report):
+        raw = (report.plan_sha256, report.admission_sha256, report.policy_sha256, report.paths)
+        return replace(report, report_sha256=stable_hash(("apex-native-runners-v1", raw)))
+
+    @staticmethod
+    def signed(plan, report, family, sealed=None):
+        from scorpion.apex_session_inference import evaluate
+
+        custodian, researcher = key("CUSTODIAN", "cu"), key("RESEARCHER", "rs")
+        seal = sign(custodian, "apex-session-family-seal", 10, stable_hash(sealed or family))
+        proof = sign(researcher, "apex-session-family-observation", 8000,
+                     stable_hash((stable_hash(family), report.report_sha256)))
+        return evaluate(plan, report, family, seal, custodian[1], proof, researcher[1])
+
+    def test_joint_exact_and_missing_family(self):
+        from scorpion.apex_transfer import Rational
+
+        plan, report, family = self.fixture()
+        result = self.signed(plan, report, family)
+        self.assertEqual(result.enumeration_count, 256)
+        for cell in result.cells:
+            self.assertEqual(cell.raw_one_sided_p, Rational(1, 256))
+            self.assertEqual(cell.max_stat_adjusted_p, Rational(1, 256))
+            self.assertTrue(cell.conditional_threshold_crossed)
+        self.assertFalse(result.authorizes_promotion)
+        self.assertFalse(result.establishes_out_of_sample_alpha)
+        row = next(r for r in report.paths if r.policy == "base" and r.stress_ticks == 0
+                   and r.delay_ms == 0)
+        degraded = self.rehash(replace(report, paths=tuple(
+            replace(r, net_cents=None, state="UNKNOWN") if r == row else r
+            for r in report.paths)))
+        missing = self.signed(plan, degraded, family)
+        self.assertEqual(missing.enumeration_count, 0)
+        self.assertEqual(missing.cells[0].matched_signals, 7)
+        self.assertEqual(missing.cells[0].clipped_mean_lower, Rational(-1625, 2))
+        self.assertTrue(all(c.raw_one_sided_p is None for c in missing.cells))
+
+    def test_seal_and_roster_tamper(self):
+        plan, report, family = self.fixture()
+        with self.assertRaises(ValueError):
+            self.signed(plan, report, replace(family, clip_cents=20000), sealed=family)
+        with self.assertRaises(ValueError):
+            self.signed(plan, self.rehash(replace(report, paths=report.paths[1:])), family)

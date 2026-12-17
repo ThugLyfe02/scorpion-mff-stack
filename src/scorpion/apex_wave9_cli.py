@@ -10,14 +10,39 @@ from .apex_attestation import Claim, TrustKey
 from .apex_futures import Contract
 from .apex_futures_cli import _read
 from .apex_intraday_paper import BookMark, BrokerMark, MarkPolicy, reconcile
+from .apex_native import NativePolicy, NativeRecord, Segment, admit_native
 from .apex_paper_bridge import join
 from .apex_paper_evidence import AccountRule, Intent, Journal, PaperFill
 from .apex_paper_lifecycle import Campaign, Checkpoint, Event, append, audit, initialize
-from .apex_wave5_cli import _claim, _scope
+from .apex_runner_native import RunnerPolicy, Session, run_paths
+from .apex_session_inference import Family, evaluate
+from .apex_wave5_cli import _claim, _plan, _scope
 from .provenance import canonical_json
 
 
-def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey], path: Path) -> object:
+def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey], path: Path | None) -> object:
+    if mode == "inference":
+        if path is not None:
+            raise ValueError("inference does not access the paper journal")
+        _scope(data, {"plan", "segments", "records", "capture_claim", "native_policy",
+                      "policies", "size", "family", "seal", "observation_claim"})
+        plan = _plan(data["plan"])
+        capture, reviewer = _claim(data["capture_claim"], keys)
+        admission = admit_native(plan.contracts, tuple(Segment(**r) for r in data["segments"]),
+                                 tuple(NativeRecord(**r) for r in data["records"]), capture,
+                                 reviewer)
+        report = run_paths(plan, admission, NativePolicy(**data["native_policy"]),
+                           tuple(RunnerPolicy(**r) for r in data["policies"]), data["size"])
+        raw_family = dict(data["family"])
+        sessions = tuple(Session(**dict(s, signals=tuple(s["signals"])))
+                         for s in raw_family.pop("sessions"))
+        family = Family(sessions=sessions, candidates=tuple(raw_family.pop("candidates")),
+                        stress_ticks=tuple(raw_family.pop("stress_ticks")), **raw_family)
+        seal, custodian = _claim(data["seal"], keys)
+        observed, researcher = _claim(data["observation_claim"], keys)
+        return evaluate(plan, report, family, seal, custodian, observed, researcher)
+    if path is None:
+        raise ValueError("paper journal required")
     common = {"campaign", "approval", "observer_key"}
     fields = {"init": set(), "audit": {"checkpoint", "checkpoint_claim"},
               "append": {"checkpoint", "checkpoint_claim", "event", "claim", "now_ms"},
@@ -67,8 +92,8 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey], path: Pa
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("init", "append", "audit", "marks", "reconcile"))
-    parser.add_argument("--journal", type=Path, required=True)
+    parser.add_argument("mode", choices=("init", "append", "audit", "marks", "reconcile", "inference"))
+    parser.add_argument("--journal", type=Path)
     parser.add_argument("--input", type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)
     parser.add_argument("--trust", type=Path, required=True)
