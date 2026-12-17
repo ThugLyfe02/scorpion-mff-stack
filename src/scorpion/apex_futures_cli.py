@@ -9,10 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from .apex_capture_admission import CaptureStream, Frame, admit_capture
+from .apex_echo import EchoPolicy, analyze_echo
 from .apex_entry_lab import EntryPlan, entry_diagnostics
 from .apex_evidence_envelope import EnvelopePolicy, evaluate_envelope
 from .apex_frontier import FrontierPolicy, analyze_frontier
 from .apex_futures import Contract, Plan, Quote, Signal, evaluate
+from .apex_gravity import GravityPolicy, analyze_gravity
+from .apex_phantom import PhantomPolicy, analyze_phantom
+from .apex_revisions import Coverage, RevisionEvent, analyze_revisions
+from .apex_titan import TitanPolicy, analyze_titan
 from .provenance import canonical_json
 
 
@@ -49,8 +54,17 @@ def _load(plan_path: Path, plan_pin: str, tape_path: Path, tape_pin: str) -> str
     entry_gate = plan_data.pop("entry_gate", None)
     frontier_policy = plan_data.pop("frontier_policy", None)
     envelope_policy = plan_data.pop("envelope_policy", None)
-    if envelope_policy is not None and frontier_policy is None:
-        raise ValueError("envelope requires frontier policy")
+    echo_policy = plan_data.pop("echo_policy", None)
+    phantom_policy = plan_data.pop("phantom_policy", None)
+    titan_policy = plan_data.pop("titan_policy", None)
+    gravity_policy = plan_data.pop("gravity_policy", None)
+    revision_data = plan_data.pop("revision_ledger", None)
+    if frontier_policy is None and any(p is not None for p in (
+        envelope_policy, echo_policy, phantom_policy, titan_policy, gravity_policy
+    )):
+        raise ValueError("additional diagnostics require frontier policy")
+    if revision_data is not None and set(revision_data) != {"coverage", "events"}:
+        raise ValueError("revision ledger scope")
     plan = Plan(
         signals=tuple(Signal(**r) for r in plan_data.pop("signals")),
         contracts=tuple(Contract(**r) for r in plan_data.pop("contracts")),
@@ -70,6 +84,8 @@ def _load(plan_path: Path, plan_pin: str, tape_path: Path, tape_pin: str) -> str
                 "source_plan_sha256": plan_pin, "source_tape_sha256": tape_pin,
                 "capture_admission": capture, "report": None, "entry_report": None,
                 "frontier_report": None, "evidence_envelope": None,
+                "echo_report": None, "phantom_report": None, "titan_report": None,
+                "revision_report": None, "gravity_report": None,
             })
         tape = capture.quotes
     else:
@@ -77,15 +93,31 @@ def _load(plan_path: Path, plan_pin: str, tape_path: Path, tape_pin: str) -> str
     report = evaluate(plan, tape)
     entry_report = (entry_diagnostics(plan, tape, report, EntryPlan(**entry_gate))
                     if entry_gate is not None else None)
-    frontier = (analyze_frontier(plan, tape, FrontierPolicy(**frontier_policy))
-                if frontier_policy is not None else None)
+    fp = FrontierPolicy(**frontier_policy) if frontier_policy is not None else None
+    frontier = analyze_frontier(plan, tape, fp) if fp is not None else None
     envelope = (evaluate_envelope(plan, frontier, EnvelopePolicy(**envelope_policy))
                 if frontier is not None and envelope_policy is not None else None)
+    echo = (analyze_echo(plan, frontier, EchoPolicy(**echo_policy))
+            if frontier is not None and echo_policy is not None else None)
+    phantom = None
+    if fp is not None and phantom_policy is not None:
+        phantom_args = dict(phantom_policy)
+        offsets = tuple(phantom_args.pop("offsets_ms"))
+        phantom = analyze_phantom(plan, tape, PhantomPolicy(offsets, **phantom_args), fp)
+    titan = (analyze_titan(plan, tape, frontier, TitanPolicy(**titan_policy))
+             if frontier is not None and titan_policy is not None else None)
+    gravity = (analyze_gravity(plan, tape, frontier, GravityPolicy(**gravity_policy))
+               if frontier is not None and gravity_policy is not None else None)
+    revisions = (analyze_revisions(plan, tape,
+                                  tuple(Coverage(**r) for r in revision_data["coverage"]),
+                                  tuple(RevisionEvent(**r) for r in revision_data["events"]))
+                 if revision_data is not None else None)
     return canonical_json({
         "source_plan_sha256": plan_pin, "source_tape_sha256": tape_pin, "report": report,
         "entry_report": entry_report,
         "frontier_report": frontier, "evidence_envelope": envelope,
-        "capture_admission": capture,
+        "capture_admission": capture, "echo_report": echo, "phantom_report": phantom,
+        "titan_report": titan, "revision_report": revisions, "gravity_report": gravity,
     })
 
 
