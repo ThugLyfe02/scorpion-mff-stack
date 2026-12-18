@@ -14,6 +14,8 @@ from .apex_futures_cli import _read
 from .apex_native import NativePolicy, NativeRecord, Segment, admit_native
 from .apex_overlap_audit import OverlapPolicy, analyze
 from .apex_path_integrity import review
+from .apex_redundancy import Policy as RedundancyPolicy
+from .apex_redundancy import evaluate as redundancy_review
 from .apex_repair_frontier import RepairPolicy, propose
 from .apex_robustness import FragilityPolicy, Stratum, evaluate
 from .apex_runner_native import RunnerPolicy, Session, run_paths
@@ -27,7 +29,8 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
               "integrity": {"policies"},
               "fragility": {"policies", "fragility", "seal", "review"},
               "overlap": {"policies", "overlap", "seal", "review"},
-              "delay": {"policies", "delay", "decisions", "observation", "seal", "review"}}
+              "delay": {"policies", "delay", "decisions", "observation", "seal", "review"},
+              "redundancy": {"policies", "redundancy", "seal", "review"}}
     _scope(data, common | extras[mode])
     plan = _plan(data["plan"])
     capture, reviewer = _claim(data["capture_claim"], keys)
@@ -45,6 +48,12 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
         return checked
     seal, custodian = _claim(data["seal"], keys)
     proof, researcher = _claim(data["review"], keys)
+    if mode == "redundancy":
+        d = dict(data["redundancy"])
+        family = RedundancyPolicy(sessions=tuple(Session(**dict(s, signals=tuple(s["signals"])))
+                                                for s in d.pop("sessions")),
+                                  arms=tuple(d.pop("arms")), **d)
+        return redundancy_review(plan, report, checked, family, seal, custodian, proof, researcher)
     if mode == "delay":
         d = dict(data["delay"])
         policy = Policy(sessions=tuple(Session(**dict(s, signals=tuple(s["signals"])))
@@ -68,7 +77,7 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("atlas", "integrity", "fragility",
-                                        "overlap", "repair", "delay"))
+                                        "overlap", "repair", "delay", "redundancy"))
     for option in ("input", "trust", "out"):
         parser.add_argument("--"+option, type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)

@@ -10,8 +10,10 @@ from .apex_acquisition import InstrumentBinding, plan_acquisition
 from .apex_attestation import TrustKey
 from .apex_disk_admission import validate
 from .apex_download import DownloadReport, DownloadRow, PurchaseApproval
+from .apex_execution_fingerprint import Policy as FingerprintPolicy
+from .apex_execution_fingerprint import evaluate as fingerprint_review
 from .apex_execution_gap import compare as execution_gap
-from .apex_execution_markout import MarkoutPolicy, analyze
+from .apex_execution_markout import MarkoutPolicy, MarkoutReport, analyze
 from .apex_futures import Contract
 from .apex_futures_cli import _read
 from .apex_historical_lineage import Conversion
@@ -87,6 +89,26 @@ def execute(mode: str, d: dict[str, Any], keys: dict[str, TrustKey],
                              pc, observer)
     if journal is not None:
         raise ValueError("journal only used for snapshot or gap")
+    if mode == "fingerprint":
+        _scope(d, {"markout", "policy", "seal", "review"})
+        source = d["markout"]
+        markout_result = execute("markout", source, keys)
+        if not isinstance(markout_result, MarkoutReport):
+            raise ValueError("recomputed markout required")
+        seal, custodian = _claim(d["seal"], keys)
+        proof, researcher = _claim(d["review"], keys)
+        fc, _ = _claim(source["fill_claim"], keys)
+        qc, _ = _claim(source["quote_claim"], keys)
+        if proof.signed_ms < max(fc.signed_ms, qc.signed_ms):
+            raise ValueError("fingerprint review precedes source evidence")
+        p = dict(d["policy"])
+        fingerprint_policy = FingerprintPolicy(
+            latency_boundaries_ms=tuple(p.pop("latency_boundaries_ms")),
+                                   **p)
+        return fingerprint_review(_campaign(source["campaign"]),
+                                  tuple(PaperFill(**r) for r in source["fills"]),
+                                  markout_result, fingerprint_policy, seal, custodian,
+                                  proof, researcher)
     if mode == "markout":
         _scope(d, {"campaign", "fills", "books", "policy", "fill_claim", "quote_claim"})
         fc, observer = _claim(d["fill_claim"], keys)
@@ -186,7 +208,7 @@ def execute(mode: str, d: dict[str, Any], keys: dict[str, TrustKey],
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("snapshot", "markout", "regimes", "lineage",
-                                         "marginal", "retirement", "gap"))
+                                         "marginal", "retirement", "gap", "fingerprint"))
     parser.add_argument("--journal", type=Path)
     parser.add_argument("--artifacts", type=Path)
     for option in ("input", "trust", "out"):
