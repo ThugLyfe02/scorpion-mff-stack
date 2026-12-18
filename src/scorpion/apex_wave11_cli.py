@@ -50,10 +50,10 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
     proof, researcher = _claim(data["review"], keys)
     if mode == "redundancy":
         d = dict(data["redundancy"])
-        family = RedundancyPolicy(sessions=tuple(Session(**dict(s, signals=tuple(s["signals"])))
+        redundancy_policy = RedundancyPolicy(sessions=tuple(Session(**dict(s, signals=tuple(s["signals"])))
                                                 for s in d.pop("sessions")),
                                   arms=tuple(d.pop("arms")), **d)
-        return redundancy_review(plan, report, checked, family, seal, custodian, proof, researcher)
+        return redundancy_review(plan, report, checked, redundancy_policy, seal, custodian, proof, researcher)
     if mode == "delay":
         d = dict(data["delay"])
         policy = Policy(sessions=tuple(Session(**dict(s, signals=tuple(s["signals"])))
