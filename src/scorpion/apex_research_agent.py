@@ -28,7 +28,7 @@ from .provenance import canonical_json, stable_hash
 
 MODES = ("atlas", "repair", "integrity", "fragility", "overlap", "delay", "redundancy", "regimes",
          "fingerprint", "lag", "factorial", "capacity-frontier", "challenger", "monitor",
-         "experiment-ledger", "gap-calibration")
+         "experiment-ledger", "gap-calibration", "transitions")
 MAX_OUTPUT = 8 << 20
 MAX_DB = 128 << 20
 

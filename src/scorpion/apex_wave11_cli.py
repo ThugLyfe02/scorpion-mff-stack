@@ -18,6 +18,8 @@ from .apex_overlap_audit import OverlapPolicy, analyze
 from .apex_path_integrity import review
 from .apex_redundancy import Policy as RedundancyPolicy
 from .apex_redundancy import evaluate as redundancy_review
+from .apex_regime_transition import Policy as TransitionPolicy
+from .apex_regime_transition import evaluate as transition_review
 from .apex_repair_frontier import RepairPolicy, propose
 from .apex_robustness import FragilityPolicy, Stratum, evaluate
 from .apex_runner_native import RunnerPolicy, Session, run_paths
@@ -33,7 +35,8 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
               "overlap": {"policies", "overlap", "seal", "review"},
               "delay": {"policies", "delay", "decisions", "observation", "seal", "review"},
               "redundancy": {"policies", "redundancy", "seal", "review"},
-              "challenger": {"policies", "challenger", "seal", "review"}}
+              "challenger": {"policies", "challenger", "seal", "review"},
+              "transitions": {"policies", "transition", "seal", "review"}}
     _scope(data, common | extras[mode])
     plan = _plan(data["plan"])
     capture, reviewer = _claim(data["capture_claim"], keys)
@@ -51,6 +54,14 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
         return checked
     seal, custodian = _claim(data["seal"], keys)
     proof, researcher = _claim(data["review"], keys)
+    if mode == "transitions":
+        transition_raw = dict(data["transition"])
+        transition = TransitionPolicy(
+            sessions=tuple(Session(**dict(s, signals=tuple(s["signals"])))
+                           for s in transition_raw.pop("sessions")),
+            candidates=tuple(transition_raw.pop("candidates")), **transition_raw)
+        return transition_review(plan, admitted, native, report, checked, transition,
+                                 seal, custodian, proof, researcher)
     if mode == "challenger":
         raw_challenge = dict(data["challenger"])
         challenge = ChallengerPolicy(
@@ -88,7 +99,8 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("atlas", "integrity", "fragility",
-                                        "overlap", "repair", "delay", "redundancy", "challenger"))
+                                        "overlap", "repair", "delay", "redundancy", "challenger",
+                                        "transitions"))
     for option in ("input", "trust", "out"):
         parser.add_argument("--"+option, type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)

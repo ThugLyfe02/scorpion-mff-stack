@@ -28,6 +28,8 @@ from .apex_research_agent import (
     run_task,
     step,
 )
+from .apex_research_resources import Policy as ResourcePolicy
+from .apex_research_resources import profile
 from .apex_wave5_cli import _claim, _scope
 from .provenance import canonical_json, stable_hash
 
@@ -56,7 +58,8 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey],
             raise ValueError("memory needs no journal or inputs")
         return memory(tuple(bundle(x, keys) for x in data["campaigns"]), keys, now_ms)
     extra = {"snapshot": set(), "anchor-check": set(), "guarded-step": set(),
-             "challenge": {"task"}, "priorities": {"history"}}
+             "challenge": {"task"}, "priorities": {"history"},
+             "resources": {"history", "resource_policy"}}
     _scope(data, {"bundle"} | extra[mode])
     b = bundle(data["bundle"], keys)
     c, seal, cu, rs, obs = b.campaign, b.seal, b.custodian, b.reviewer, b.observer
@@ -86,6 +89,9 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey],
     if mode == "anchor-check":
         return {"checked_anchor_sha256": stable_hash(b.chain[-1]),
                 "current": current, "status": "NO_REGRESSION_AGAINST_SUPPLIED_ANCHOR"}
+    if mode == "resources":
+        return profile(c, queue, tuple(bundle(x, keys) for x in data["history"]), keys,
+                       ResourcePolicy(**data["resource_policy"]), now_ms)
     if mode == "priorities":
         history = memory(tuple(bundle(x, keys) for x in data["history"]), keys, now_ms)
         return prioritize(c, queue, history) if now_ms < c.expires_ms else ()
@@ -110,7 +116,7 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey],
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("snapshot", "anchor-check", "guarded-step",
-                                        "challenge", "memory", "priorities"))
+                                        "challenge", "memory", "priorities", "resources"))
     for option in ("input", "trust", "out"):
         parser.add_argument("--"+option, type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)
