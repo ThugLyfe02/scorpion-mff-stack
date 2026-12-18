@@ -8,6 +8,8 @@ from typing import Any
 
 from .apex_attestation import TrustKey
 from .apex_capture_atlas import atlas
+from .apex_challenger import Policy as ChallengerPolicy
+from .apex_challenger import evaluate as challenge_review
 from .apex_delay_decisions import Decision, Policy
 from .apex_delay_decisions import evaluate as delay_review
 from .apex_futures_cli import _read
@@ -30,7 +32,8 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
               "fragility": {"policies", "fragility", "seal", "review"},
               "overlap": {"policies", "overlap", "seal", "review"},
               "delay": {"policies", "delay", "decisions", "observation", "seal", "review"},
-              "redundancy": {"policies", "redundancy", "seal", "review"}}
+              "redundancy": {"policies", "redundancy", "seal", "review"},
+              "challenger": {"policies", "challenger", "seal", "review"}}
     _scope(data, common | extras[mode])
     plan = _plan(data["plan"])
     capture, reviewer = _claim(data["capture_claim"], keys)
@@ -48,6 +51,14 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
         return checked
     seal, custodian = _claim(data["seal"], keys)
     proof, researcher = _claim(data["review"], keys)
+    if mode == "challenger":
+        raw_challenge = dict(data["challenger"])
+        challenge = ChallengerPolicy(
+            sessions=tuple(Session(**dict(s, signals=tuple(s["signals"])))
+                           for s in raw_challenge.pop("sessions")),
+            candidates=tuple(raw_challenge.pop("candidates")),
+            block_sizes=tuple(raw_challenge.pop("block_sizes")), **raw_challenge)
+        return challenge_review(plan, report, checked, challenge, seal, custodian, proof, researcher)
     if mode == "redundancy":
         d = dict(data["redundancy"])
         redund = RedundancyPolicy(sessions=tuple(Session(**dict(s, signals=tuple(s["signals"])))
@@ -77,7 +88,7 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey]) -> objec
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("atlas", "integrity", "fragility",
-                                        "overlap", "repair", "delay", "redundancy"))
+                                        "overlap", "repair", "delay", "redundancy", "challenger"))
     for option in ("input", "trust", "out"):
         parser.add_argument("--"+option, type=Path, required=True)
     parser.add_argument("--input-sha256", required=True)
