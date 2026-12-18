@@ -82,6 +82,7 @@ class VerifiedContract:
 
 @dataclass(frozen=True, slots=True)
 class AccountEvidence:
+    account_id: str
     equity: Decimal
     buying_power: Decimal
     evidence_sha256: str
@@ -123,7 +124,7 @@ class OptionsPaperProbe:
         if not paper_account_admitted(account, self._account):
             raise PaperProbeError("paper account pin or options permission mismatch")
         return AccountEvidence(
-            _money(account.get("equity")),
+            self._account, _money(account.get("equity")),
             _money(account.get("options_buying_power"), allow_zero=True), digest,
         )
 
