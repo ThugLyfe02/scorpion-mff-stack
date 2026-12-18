@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -8,7 +11,8 @@ from unittest import TestCase
 from scorpion.config import CHANNELS, GUILD_ID
 from scorpion.domain import RawDiscordMessage
 from scorpion.options_king_campaign import CaptureScope
-from scorpion.options_king_receipts import CaptureJournal
+from scorpion.options_king_publisher import PublisherGrant
+from scorpion.options_king_receipts import CaptureJournal, capture_signed_publisher
 
 NOW = datetime(2026, 12, 17, 16, tzinfo=UTC)
 SCOPE = CaptureScope(frozenset({"synthetic-author"}), timedelta(seconds=30))
@@ -97,3 +101,42 @@ class TestCaptureJournal(TestCase):
             private.chmod(0o644)
             with self.assertRaises(ValueError):
                 CaptureJournal(journal.path, SCOPE, "synthetic")
+
+
+    def test_signed_publisher_and_bot_share_receipt_identity(self) -> None:
+        scope = CaptureScope(frozenset({"123"}), timedelta(seconds=30))
+        with TemporaryDirectory() as folder:
+            journal = CaptureJournal(Path(folder) / "capture.db", scope, "synthetic")
+            grant = PublisherGrant("synthetic", b"x" * 32, scope, timedelta(seconds=10))
+            message = raw(message="456", author="123")
+            self.assertEqual(journal.capture(message), "CAPTURED")
+            body = json.dumps({
+                "schema": "scorpion.options-king.publisher.v1",
+                "publisher": "synthetic",
+                "sent_at": NOW.isoformat(),
+                "message_id": message.message_id,
+                "guild_id": message.guild_id,
+                "channel_id": message.channel_id,
+                "author_id": message.author_id,
+                "content": message.content,
+                "source_at": NOW.isoformat(),
+                "edited_at": None,
+                "referenced_message_id": None,
+            }).encode()
+            signature = hmac.new(grant.key, body, hashlib.sha256).hexdigest()
+            received = NOW + timedelta(seconds=1)
+            self.assertFalse(capture_signed_publisher(journal, grant, body, signature, received))
+            self.assertFalse(capture_signed_publisher(journal, grant, body, "0" * 64, received))
+            self.assertEqual(journal.status()["receipts"], 1)
+            payload = json.loads(body)
+            payload["message_id"] = "789"
+            new_body = json.dumps(payload).encode()
+            new_signature = hmac.new(grant.key, new_body, hashlib.sha256).hexdigest()
+            self.assertTrue(
+                capture_signed_publisher(journal, grant, new_body, new_signature, received)
+            )
+            self.assertEqual(journal.capture(raw(message="789", author="123")), "DUPLICATE")
+            self.assertEqual(journal.status()["receipts"], 2)
+            other = PublisherGrant("synthetic", b"x" * 32, SCOPE, timedelta(seconds=10))
+            with self.assertRaises(ValueError):
+                capture_signed_publisher(journal, other, body, signature, received)
