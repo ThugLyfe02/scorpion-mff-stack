@@ -12,6 +12,7 @@ from pathlib import Path
 from .domain import RawDiscordMessage
 from .durable_ingress import append_raw_with_receipt
 from .options_king_campaign import CaptureScope
+from .options_king_publisher import PublisherGrant
 
 _SCHEMA = """
 CREATE TABLE capture_identity (version INTEGER NOT NULL, scope_digest TEXT NOT NULL);
@@ -130,3 +131,22 @@ class CaptureJournal:
             "revisions": revisions,
             "gaps": gaps,
         }
+
+
+def capture_signed_publisher(
+    journal: CaptureJournal,
+    grant: PublisherGrant,
+    body: bytes,
+    signature_hex: str,
+    received_at: datetime,
+) -> bool:
+    """Share receipt identity with the bot; the separately approved grant authenticates the feed.
+
+    A false result is not a durable acknowledgement. The caller must distinguish
+    verification failure from replay via a separately reviewed transport contract.
+    """
+    if grant.scope != journal.scope:
+        raise ValueError("publisher grant differs from pinned capture scope")
+    return grant.capture(
+        body, signature_hex, received_at, lambda raw: journal.capture(raw) == "CAPTURED",
+    )
