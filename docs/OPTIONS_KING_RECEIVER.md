@@ -60,6 +60,16 @@ and no blind restart loop.
   and independent backup. Do not push raw DBs or provider content to Git.
   This repository is public.
 
+## Optional provider-owned push path
+
+If MFF provisions a signed publisher grant, the existing publisher verifier
+can use `capture_signed_publisher` as an alternate input to the same pinned
+receipt journal. A bot and approved publisher share revision identity: a
+matching message delivered over both routes creates exactly one receipt.
+This is a library boundary, not an externally deployed HTTPS server. A false
+return is not a successful acknowledgement; a reviewed transport needs an
+explicit retry/duplicate response contract. No endpoint is exposed here.
+
 ## Qualification gates
 
 Run focused synthetic tests, full repository CI and an owner-approved
