@@ -19,12 +19,13 @@ from pathlib import Path
 from .apex_attestation import MAX_MS, Claim, TrustKey, digest, distinct_keys, verify
 from .apex_futures import identifier, integer
 from .apex_futures_cli import _read
+from .apex_wave8_cli import execute as native_execute
 from .apex_wave10_cli import execute as paper_execute
 from .apex_wave11_cli import execute as diagnostic_execute
 from .provenance import canonical_json, stable_hash
 
 MODES = ("atlas", "repair", "integrity", "fragility", "overlap", "delay", "redundancy", "regimes",
-         "fingerprint")
+         "fingerprint", "lag", "factorial", "capacity-frontier")
 MAX_OUTPUT = 8 << 20
 MAX_DB = 128 << 20
 
@@ -256,9 +257,31 @@ def inspect(path: Path, c: Campaign, seal: Claim, custodian: TrustKey, reviewer:
         db.close()
 
 
+
+def run_task(task: Task, input_root: Path, keys: dict[str, TrustKey]) -> str:
+    """Run a single hash-pinned offline diagnostic; no dynamic tool selection."""
+    source = input_root/task.input_name
+    info = source.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+        raise ValueError("private regular task input required")
+    data = _read(source, task.input_sha256, 64 << 20)
+    if data.pop("authority", None) != "RESEARCH_ONLY":
+        raise ValueError("research-only task input")
+    if task.mode in ("lag", "factorial", "capacity-frontier"):
+        value = native_execute(task.mode, data, keys)
+    elif task.mode in ("regimes", "fingerprint"):
+        value = paper_execute(task.mode, data, keys)
+    else:
+        value = diagnostic_execute(task.mode, data, keys)
+    raw = canonical_json(value)
+    if len(raw.encode("utf-8")) > MAX_OUTPUT:
+        raise ValueError("result byte cap")
+    return raw
+
 def step(path: Path, c: Campaign, seal: Claim, custodian: TrustKey, reviewer: TrustKey,
          keys: dict[str, TrustKey], input_root: Path, now_ms: int,
-         clock: Callable[[], int] | None = None) -> Queue:
+         clock: Callable[[], int] | None = None,
+         guard: Callable[[Queue], None] | None = None) -> Queue:
     """Reserve one bounded task durably, then execute only fixed offline operations."""
     integer(now_ms, seal.signed_ms, MAX_MS)
     binding = _binding(c, seal, custodian, reviewer, keys)
@@ -266,23 +289,15 @@ def step(path: Path, c: Campaign, seal: Claim, custodian: TrustKey, reviewer: Tr
     try:
         db.execute("BEGIN IMMEDIATE")
         state = _read_state(db, c, binding, reviewer, now_ms)
+        if guard is not None:
+            guard(state)
         if state.next_task is None:
             return state
         task = next(t for t in c.tasks if t.identity == state.next_task)
         db.execute("UPDATE jobs SET state='RESERVED',start=? WHERE id=?", (now_ms, task.identity))
         db.execute("COMMIT")
         try:
-            source = input_root/task.input_name
-            if not stat.S_ISREG(source.lstat().st_mode) or source.lstat().st_mode & 0o077:
-                raise ValueError("private regular task input required")
-            data = _read(source, task.input_sha256, 64 << 20)
-            if data.pop("authority", None) != "RESEARCH_ONLY":
-                raise ValueError("research-only task input")
-            result = (paper_execute(task.mode, data, keys) if task.mode in ("regimes", "fingerprint")
-                      else diagnostic_execute(task.mode, data, keys))
-            raw = canonical_json(result)
-            if len(raw.encode("utf-8")) > MAX_OUTPUT:
-                raise ValueError("result byte cap")
+            raw = run_task(task, input_root, keys)
         except Exception:
             # No exception text, retries, tool escalation or new job creation.
             finish = integer(clock() if clock is not None else now_ms, now_ms, MAX_MS)
