@@ -114,9 +114,9 @@ def profile(c: Campaign, queue: Queue, history: tuple[EvidenceCampaign, ...],
                 or queue.consumed_units+task.work_units > c.max_units):
             continue
         p = lookup[task.mode]
-        elapsed = p.observed_upper_quantile_ms
-        score = Fraction(task.uncertainty_units, elapsed) if elapsed and not p.blockers else None
-        pending.append((task, elapsed, score))
+        historic_ms = p.observed_upper_quantile_ms
+        score = Fraction(task.uncertainty_units, historic_ms) if historic_ms and not p.blockers else None
+        pending.append((task, historic_ms, score))
     ranked = sorted(((t.identity, score) for t, _, score in pending if score is not None),
                     key=lambda x: (-x[1], x[0]))
     order = {identity: i for i, (identity, _) in enumerate(ranked, 1)}
