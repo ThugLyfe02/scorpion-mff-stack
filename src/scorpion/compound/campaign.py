@@ -163,8 +163,12 @@ def settle(
 
 
 def campaign_summary(lake: Lake, *, through: int | None = None) -> dict[str, object]:
-    preds = lake.records(kind="PREDICTION", through=through)
-    outcomes = lake.records(kind="OUTCOME", through=through)
+    preds = tuple(
+        r for r in lake.records(kind="PREDICTION", through=through) if r.body["source"] == "campaign"
+    )
+    outcomes = tuple(
+        r for r in lake.records(kind="OUTCOME", through=through) if r.body["source"] == "campaign"
+    )
     ids = {p.event_id for p in preds}
     scored = [r.body["payload"] for r in outcomes if r.body["payload"]["prediction_id"] in ids]
     dispositions: dict[str, int] = {}

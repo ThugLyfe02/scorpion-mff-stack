@@ -85,3 +85,21 @@ institutional API. The capacity model needs spread/impact/volume calibration.
 Real evidence has priority over synthetic results; synthetic drills are kept
 separate. A zero-trade session can add meaningful negative and execution-model
 evidence without expanding capital authority.
+
+### Dataset marketplace and regression evidence
+
+`register-dataset` binds an explicit JSON array of event IDs to a version,
+cutoff, purpose and code/policy/assumption hashes. Reconstruction checks actual
+membership, and identical version IDs cannot switch members after the fact.
+Observed-only registration rejects historical, synthetic, and backfilled
+records. `catalog.publish_research_result` binds outcome evidence to that
+registered dataset; it never marks a candidate production-eligible.
+
+`immune-regressions --campaign-id DATE` runs isolated invariant checks and
+records a synthetic regression campaign. New incidents are preserved via
+`immune.learn_incident`; an unknown failure remains NEEDS_REGRESSION rather
+than claiming it has been fixed. The staged result is not a production recovery
+certificate. `product-manifest --product research --output PATH` produces
+metadata-only evidence references. Other boundaries: execution, forensics,
+risk and evidence. Local CLI access is not a commercial license or public
+API authentication; a future service must enforce independently supplied grants.

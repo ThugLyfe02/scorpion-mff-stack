@@ -272,6 +272,17 @@ def report(lake: Lake, *, anchor: tuple[int, str] | None = None) -> dict[str, ob
     records = lake.records(through=seq)
     kinds = Counter(str(r.body["kind"]) for r in records)
     provenance = Counter(str(r.body["provenance"]) for r in records)
+    stock_negative = sum(
+        r.body["kind"] == "STOCK_OBSERVATION"
+        and r.body["payload"].get("negative_observation") is True
+        for r in records
+    )
+    campaign_negative = sum(
+        r.body["kind"] == "PREDICTION"
+        and r.body["source"] == "campaign"
+        and r.body["payload"]["prediction"]["disposition"] in {"ABSTAIN", "REJECT"}
+        for r in records
+    )
     return {
         "schema": "scorpion.evidence.room.v1",
         "ledger_sequence": seq,
@@ -279,7 +290,15 @@ def report(lake: Lake, *, anchor: tuple[int, str] | None = None) -> dict[str, ob
         "anchor_verified": anchor is not None,
         "counts_by_kind": dict(sorted(kinds.items())),
         "counts_by_provenance": dict(sorted(provenance.items())),
-        "negative_records": kinds["REJECTION"] + kinds["FALSIFICATION"] + kinds["INCIDENT"],
+        "negative_records": (
+            kinds["REJECTION"]
+            + kinds["FALSIFICATION"]
+            + kinds["INCIDENT"]
+            + stock_negative
+            + campaign_negative
+        ),
+        "negative_stock_observations": stock_negative,
+        "negative_shadow_predictions": campaign_negative,
         "campaign": campaign_summary(lake, through=seq),
         "lead_lag": [asdict(x) for x in matched_lead_lag(lake, through=seq)],
         "commercial_claims": "UNVERIFIED; no realized return or AUM claim",

@@ -9,6 +9,8 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .catalog import product_manifest, register_dataset
+from .immune import run_immune_regressions
 from .learning import learn_execution
 from .ledger import Lake, utc
 from .operations import (
@@ -43,6 +45,24 @@ def main() -> int:
     backup = sub.add_parser("backup")
     backup.add_argument("--target", type=Path, required=True)
     sub.add_parser("chaos")
+    immune = sub.add_parser("immune-regressions")
+    immune.add_argument("--campaign-id", required=True)
+    dataset = sub.add_parser("register-dataset")
+    dataset.add_argument("--title", required=True)
+    dataset.add_argument("--version", required=True)
+    dataset.add_argument(
+        "--members", type=Path, required=True, help="JSON array of verified event IDs"
+    )
+    dataset.add_argument("--cutoff", required=True)
+    dataset.add_argument(
+        "--purpose", choices=("OBSERVED_ONLY", "HISTORICAL_RESEARCH", "SYNTHETIC_TEST"), required=True
+    )
+    dataset.add_argument("--code-hash", required=True)
+    dataset.add_argument("--policy-hash", required=True)
+    dataset.add_argument("--assumptions-hash", required=True)
+    pack = sub.add_parser("product-manifest")
+    pack.add_argument("--product", required=True)
+    pack.add_argument("--output", type=Path, required=True)
     learn = sub.add_parser("learn")
     learn.add_argument("--code-hash", required=True)
     learn.add_argument("--policy-hash", required=True)
@@ -80,6 +100,35 @@ def main() -> int:
         write_json(args.output, output)
     elif args.command == "backup":
         output = lake.backup(args.target)
+    elif args.command == "register-dataset":
+        from dataclasses import asdict
+
+        members = json.loads(args.members.read_text(encoding="utf-8"))
+        if not isinstance(members, list) or any(not isinstance(m, str) for m in members):
+            parser.error("members must be JSON string array")
+        output = asdict(
+            register_dataset(
+                lake,
+                title=args.title,
+                version=args.version,
+                member_ids=tuple(members),
+                cutoff=args.cutoff,
+                purpose=args.purpose,
+                code_hash=args.code_hash,
+                policy_hash=args.policy_hash,
+                assumptions_hash=args.assumptions_hash,
+            )
+        )
+    elif args.command == "product-manifest":
+        # Local CLI operator access only; remote services must supply real authorization.
+        output = product_manifest(
+            lake, product=args.product, permitted_products=frozenset({args.product})
+        )
+        write_json(args.output, output)
+    elif args.command == "immune-regressions":
+        output = run_immune_regressions(lake, campaign_id=args.campaign_id)
+        print(json.dumps(output, sort_keys=True))
+        return 0 if output["passed"] else 1
     elif args.command == "learn":
         output = {
             "execution_assets": learn_execution(
