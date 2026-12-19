@@ -361,8 +361,8 @@ class Supervisor:
         scanned, discovered = self.queue.discover(batch=discovery_batch)
         completed = failed = 0
         for _ in range(max_jobs):
+            job = self.queue.claim(self.worker, now=now)
             moment = now or datetime.now(UTC)
-            job = self.queue.claim(self.worker, now=moment)
             if job is None:
                 break
             try:
@@ -372,11 +372,10 @@ class Supervisor:
                     output, followups = self._score(job, moment), ()
                 else:
                     output, followups = self._execution(job, moment), ()
-                finish_time = now or datetime.now(UTC)
-                self.queue.finish(job, output, followups=followups, now=finish_time)
+                self.queue.finish(job, output, followups=followups, now=now)
                 completed += 1
             except (ValueError, TypeError, KeyError, OverflowError, IntegrityError) as exc:
-                self.queue.fail(job, type(exc).__name__, now=now or datetime.now(UTC))
+                self.queue.fail(job, type(exc).__name__, now=now)
                 failed += 1
         return {
             "scanned": scanned,

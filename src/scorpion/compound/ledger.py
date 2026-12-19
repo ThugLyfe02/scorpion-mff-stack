@@ -52,6 +52,8 @@ KINDS = frozenset(
         "CAMPAIGN_CASE",
         "CAMPAIGN_RESULT",
         "EXCHANGE_CHECKPOINT",
+        "OBSERVATION_CHECKPOINT",
+        "CAMPAIGN_CERTIFICATE",
     }
 )
 SCHEMA = """
@@ -304,9 +306,9 @@ class Lake:
 
     def append(self, events: Iterable[Event], *, now: datetime | None = None) -> tuple[str, ...]:
         bodies = tuple(event.body() for event in events)
-        ingested = utc(now or datetime.now(UTC))
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            ingested = utc(now or datetime.now(UTC))
             try:
                 ids = tuple(self._insert(db, body, ingested) for body in bodies)
                 db.commit()

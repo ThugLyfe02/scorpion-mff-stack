@@ -90,3 +90,34 @@ def test_future_observation_rolls_back_whole_delta(tmp_path):
         import_delta(lake, source, stream="stock", now=datetime(2025, 1, 1, tzinfo=UTC))
     assert cursor(lake, "stock") == (0, GENESIS)
     assert lake.head()[0] == 0
+
+
+def test_signed_consumer_ack_recovery_and_tamper(tmp_path):
+    from scorpion.compound.spool import consume_pending
+    from scorpion.compound.wire import position, publish, read_signed, signed, slot
+
+    lake = Lake(tmp_path / "lake.sqlite")
+    raw = tmp_path / "batch.json"
+    end = batch(0, GENESIS, ["ABC"], raw)
+    spool = tmp_path / "spool"
+    path = slot(spool, "stock", "DELTA")
+    key = b"m" * 32
+    payload = json.loads(raw.read_text())
+    publish(path, signed("stock", "DELTA", payload, b"f" * 32))
+    with pytest.raises(ValueError, match="authentication"):
+        consume_pending(lake, spool, stream="stock", key=key)
+    assert cursor(lake, "stock") == (0, GENESIS)
+    assert not slot(spool, "stock", "ACK").exists()
+    path.unlink()
+    publish(path, signed("stock", "DELTA", payload, key))
+    assert consume_pending(lake, spool, stream="stock", key=key)["inserted"] == 1
+    ack = slot(spool, "stock", "ACK")
+    assert position(read_signed(ack, "stock", "ACK", key)) == (1, end)
+    # Simulate lost ACK after durable commit. Regenerate from durable cursor.
+    ack.unlink()
+    assert consume_pending(lake, spool, stream="stock", key=key)["inserted"] == 0
+    assert position(read_signed(ack, "stock", "ACK", key)) == (1, end)
+    assert len(lake.records(kind="STOCK_OBSERVATION")) == 1
+    publish(ack, signed("stock", "ACK", {"sequence": 100, "head": end}, key), replace=True)
+    with pytest.raises(IntegrityError, match="ahead"):
+        consume_pending(lake, spool, stream="stock", key=key)

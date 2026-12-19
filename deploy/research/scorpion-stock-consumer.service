@@ -1,0 +1,26 @@
+[Unit]
+Description=Scorpion authenticated research delta consumer
+After=local-fs.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=scorpion-research
+Group=scorpion-exchange
+UMask=0007
+EnvironmentFile=/etc/scorpion-research/exchange.env
+WorkingDirectory=/var/lib/scorpion-research
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops stock-poll --lake /var/lib/scorpion-research/evidence.sqlite --spool /srv/scorpion-exchange --stream stock-prod --stop-file /var/lib/scorpion-research/STOP --iterations 0
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/scorpion-research /srv/scorpion-exchange
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+
+[Install]
+WantedBy=multi-user.target

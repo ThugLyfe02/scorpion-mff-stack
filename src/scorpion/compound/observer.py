@@ -87,7 +87,7 @@ def stream_observations(
     """Consume newline-delimited observations until EOF; malformed input halts loudly."""
     count = 0
     while line := stream.readline(MAX_LINE_BYTES + 1):
-        if len(line) > MAX_LINE_BYTES or not line.endswith(b"\\n"):
+        if len(line) > MAX_LINE_BYTES or not line.endswith(b"\n"):
             raise ValueError("oversized or partial observation frame")
         message = json.loads(line)
         if not isinstance(message, dict):

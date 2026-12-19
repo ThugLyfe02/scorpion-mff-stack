@@ -237,10 +237,10 @@ class ResearchQueue:
     ) -> Job | None:
         if not worker.strip() or not 1 <= lease_seconds <= 3600:
             raise ValueError("invalid worker or lease")
-        moment = now or datetime.now(UTC)
-        stamp = utc(moment)
         with self.lake.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            moment = now or datetime.now(UTC)
+            stamp = utc(moment)
             # A crash on the final attempt is terminal and observable, not an eternal lease.
             expired = db.execute(
                 """SELECT * FROM compound_jobs WHERE pipeline=? AND state='LEASED'
@@ -315,7 +315,6 @@ class ResearchQueue:
         followups: tuple[NewJob, ...] = (),
         now: datetime | None = None,
     ) -> str:
-        stamp = utc(now or datetime.now(UTC))
         allowed = {
             "ENROLL": "CAMPAIGN_CASE",
             "SCORE": "CAMPAIGN_RESULT",
@@ -335,6 +334,7 @@ class ResearchQueue:
             raise IntegrityError("job cannot produce an unrelated or privileged event")
         with self.lake.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            stamp = utc(now or datetime.now(UTC))
             row = self._leased(db, job, stamp)
             result_id = Lake._insert(db, output.body(), stamp)
             for request in followups:
@@ -354,10 +354,10 @@ class ResearchQueue:
         # Only exception class/category is persisted, not raw credential-bearing messages.
         if not failure or len(failure) > 100 or not failure.replace("_", "").isalnum():
             raise ValueError("invalid failure category")
-        moment = now or datetime.now(UTC)
-        stamp = utc(moment)
         with self.lake.connection() as db:
             db.execute("BEGIN IMMEDIATE")
+            moment = now or datetime.now(UTC)
+            stamp = utc(moment)
             row = self._leased(db, job, stamp)
             terminal = job.attempts >= job.max_attempts
             next_due = utc(moment + timedelta(seconds=min(300, 2**job.attempts)))

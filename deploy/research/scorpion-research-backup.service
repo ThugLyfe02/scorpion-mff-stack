@@ -1,0 +1,15 @@
+[Unit]
+Description=Scorpion independently restored local evidence backup
+
+[Service]
+Type=oneshot
+User=scorpion-research
+Group=scorpion-research
+UMask=0077
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops backup --lake /var/lib/scorpion-research/evidence.sqlite --destination /var/lib/scorpion-research/backups
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/scorpion-research
+PrivateNetwork=yes

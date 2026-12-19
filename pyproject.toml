@@ -12,6 +12,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+marketdata = ["databento==0.92.0"]
 dev = [
   "pytest>=8.3,<9",
   "pytest-asyncio>=0.24,<1",
@@ -53,6 +54,7 @@ scorpion-evolution = "scorpion.evolution_cli:evolution_main"
 scorpion-opra-normalize = "scorpion.opra_bridge:opra_normalize_main"
 scorpion-ingest = "scorpion.runtime:ingest_main"
 scorpion-compound = "scorpion.compound.cli:main"
+scorpion-compound-ops = "scorpion.compound.deployment_cli:main"
 scorpion-prod-audit = "scorpion.production_ops_cli:bottleneck_audit_main"
 scorpion-prod-status = "scorpion.production_ops_cli:operator_status_main"
 scorpion-hot-benchmark = "scorpion.production_ops_cli:hot_path_benchmark_main"

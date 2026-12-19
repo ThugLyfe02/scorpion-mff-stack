@@ -1,0 +1,34 @@
+{
+  "pipeline": "options-king-shadow-v1",
+  "research": {
+    "signal_source": "options-king-runtime",
+    "quote_source": "opra-cmbp1",
+    "code_hash": "REPLACE_WITH_INSTALLED_CODE_FINGERPRINT",
+    "horizon_seconds": 10,
+    "enrollment_seconds": 2,
+    "max_signal_age_seconds": 30,
+    "max_quote_age_ms": 1000,
+    "fee_bps": 2.0
+  },
+  "runtime": {
+    "source": "options-king-runtime",
+    "channel_ids": ["968352649437126676"],
+    "author_ids": [],
+    "contracts": [],
+    "tick_sizes": {},
+    "hypothetical_size": 1,
+    "max_age_seconds": 30
+  },
+  "quotes": {
+    "source": "opra-cmbp1",
+    "raw_symbols": [],
+    "entitled": false,
+    "max_age_seconds": 15
+  },
+  "requirements": {
+    "minimum_signals": 1000,
+    "minimum_scored_sessions": 30,
+    "minimum_score_coverage": 0.90,
+    "maximum_missing_adjusted_loss": 0.0
+  }
+}
