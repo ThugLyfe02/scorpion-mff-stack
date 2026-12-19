@@ -48,6 +48,10 @@ KINDS = frozenset(
         "DATASET",
         "RESEARCH",
         "STOCK_OBSERVATION",
+        "RESEARCH_JOB",
+        "CAMPAIGN_CASE",
+        "CAMPAIGN_RESULT",
+        "EXCHANGE_CHECKPOINT",
     }
 )
 SCHEMA = """
@@ -72,6 +76,8 @@ CREATE INDEX IF NOT EXISTS compound_causal
  ON compound_events(subject, available, seq);
 CREATE INDEX IF NOT EXISTS compound_kind
  ON compound_events(kind, seq);
+CREATE INDEX IF NOT EXISTS compound_quote_window
+ ON compound_events(kind, provenance, subject, source, occurred, ingested, seq);
 CREATE TRIGGER IF NOT EXISTS compound_no_update
  BEFORE UPDATE ON compound_events BEGIN SELECT RAISE(ABORT, 'immutable event'); END;
 CREATE TRIGGER IF NOT EXISTS compound_no_delete

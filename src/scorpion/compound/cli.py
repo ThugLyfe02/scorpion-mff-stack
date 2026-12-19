@@ -10,9 +10,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .catalog import product_manifest, register_dataset
+from .exchange import cursor, import_delta
 from .immune import run_immune_regressions
 from .learning import learn_execution
 from .ledger import Lake, utc
+from .observer import stream_observations
 from .operations import (
     capture_runtime,
     chaos_drills,
@@ -21,6 +23,7 @@ from .operations import (
     seal_report,
     write_json,
 )
+from .supervisor import ResearchPolicy, campaign_health, run_supervised
 
 
 def main() -> int:
@@ -36,6 +39,23 @@ def main() -> int:
     capture.add_argument("--namespace", required=True)
     bridge = sub.add_parser("import-stock")
     bridge.add_argument("--exchange", type=Path, required=True)
+    delta = sub.add_parser("import-stock-delta")
+    delta.add_argument("--exchange", type=Path, required=True)
+    delta.add_argument("--stream", required=True)
+    position = sub.add_parser("stock-cursor")
+    position.add_argument("--stream", required=True)
+    supervisor = sub.add_parser("supervise")
+    supervisor.add_argument("--pipeline", required=True)
+    supervisor.add_argument("--worker", required=True)
+    supervisor.add_argument("--policy", type=Path, required=True)
+    supervisor.add_argument("--stop-file", type=Path, required=True)
+    supervisor.add_argument("--iterations", type=int, default=1)
+    supervisor.add_argument("--interval", type=float, default=0.25)
+    observer = sub.add_parser("observe")
+    observer.add_argument("--source", required=True)
+    observer.add_argument("--kind", choices=("SIGNAL", "QUOTE"), required=True)
+    health = sub.add_parser("campaign-health")
+    health.add_argument("--pipeline", required=True)
     seal = sub.add_parser("seal")
     seal.add_argument("--session", required=True)
     seal.add_argument("--code-hash", required=True)
@@ -89,6 +109,35 @@ def main() -> int:
         output = capture_runtime(lake, args.runtime, namespace=args.namespace)
     elif args.command == "import-stock":
         output = {"imported": import_exchange(lake, args.exchange)}
+    elif args.command == "import-stock-delta":
+        lake.verify()
+        output = import_delta(lake, args.exchange, stream=args.stream)
+    elif args.command == "stock-cursor":
+        lake.verify()
+        output = {"cursor": cursor(lake, args.stream)}
+    elif args.command == "supervise":
+        policy = ResearchPolicy(**json.loads(args.policy.read_text(encoding="utf-8")))
+        output = run_supervised(
+            lake,
+            args.pipeline,
+            policy,
+            args.worker,
+            stop_path=args.stop_file,
+            iterations=args.iterations,
+            interval_seconds=args.interval,
+        )
+    elif args.command == "observe":
+        lake.verify()
+        output = {
+            "observed_frames": stream_observations(
+                lake,
+                sys.stdin.buffer,
+                source=args.source,
+                kind=args.kind,
+            )
+        }
+    elif args.command == "campaign-health":
+        output = campaign_health(lake, args.pipeline)
     elif args.command == "seal":
         output = seal_report(
             lake,

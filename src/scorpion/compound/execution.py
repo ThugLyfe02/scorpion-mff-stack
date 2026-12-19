@@ -47,6 +47,7 @@ class Alternative:
     quote_id: str | None
     implementation_shortfall_bps: float | None
     economic_value_bps: float | None
+    exit_supported_quantity: int | None = None
 
 
 def execution_grid(
@@ -130,7 +131,16 @@ def execution_grid(
                 continue
             shortfall = side * (opposite - mid) / mid * 10000 + fee_bps
             value = None
+            exit_qty = None
+            status = "DISPLAYED_DEPTH_MODEL" if qty == size else "PARTIAL_DEPTH_MODEL"
             if end is not None:
+                exit_depth = end.bid_depth if side == 1 else end.ask_depth
+                exit_qty = min(qty, exit_depth) if exit_depth is not None else None
+                if exit_qty is None:
+                    status = "EXIT_DEPTH_UNKNOWN"
+                elif exit_qty < qty:
+                    status = "EXIT_DEPTH_INSUFFICIENT"
+            if end is not None and exit_qty == qty:
                 # Liquidate at the adverse side of the endpoint, not mid.
                 exit_price = end.bid if side == 1 else end.ask
                 value = (side * (exit_price - opposite) / mid * 10000 - 2 * fee_bps) * qty / size
@@ -138,13 +148,14 @@ def execution_grid(
                 Alternative(
                     delay,
                     style,
-                    "DISPLAYED_DEPTH_MODEL" if qty == size else "PARTIAL_DEPTH_MODEL",
+                    status,
                     limit,
                     qty,
                     opposite,
                     q.event_id,
                     shortfall,
                     value,
+                    exit_qty,
                 )
             )
     return tuple(rows)
