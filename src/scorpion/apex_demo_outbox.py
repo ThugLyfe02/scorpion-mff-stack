@@ -8,11 +8,12 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .apex_attestation import MAX_MS, Claim, TrustKey, digest, verify
 from .apex_demo_admission import Ticket, parse_ticket, state_pin, validate_ticket
+from .apex_demo_brackets import ApprovedBracket, Bracket
 from .apex_futures import integer
 from .apex_paper_lifecycle import GENESIS, _connect
 from .apex_tradovate_transport import DemoOrder, Response, TransportFailure
@@ -26,6 +27,7 @@ class Attempt:
     permit: Claim
     fresh_probe_sha256: str
     started_ms: int
+    bracket: ApprovedBracket | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,11 +82,21 @@ def initialize(path: Path, p: Policy, seal: Claim, keys: dict[str, TrustKey]) ->
         db.close()
 
 
+def _attempt_payload(attempt: Attempt) -> dict[str, object]:
+    data = asdict(attempt)
+    if attempt.bracket is None:
+        del data["bracket"]
+    return data
+
+
 def _attempt(raw: str) -> Attempt:
     obj = json.loads(raw)
     t = parse_ticket(canonical_json(obj["ticket"]))
-    result = Attempt(t, Claim(**obj["permit"]), obj["fresh_probe_sha256"], obj["started_ms"])
-    if raw != canonical_json(result):
+    b = obj.get("bracket")
+    bracket = ApprovedBracket(Bracket(**b["bracket"]), Claim(**b["claim"])) if b else None
+    result = Attempt(t, Claim(**obj["permit"]), obj["fresh_probe_sha256"], obj["started_ms"],
+                     bracket)
+    if raw != canonical_json(_attempt_payload(result)):
         raise ValueError("outbox attempt encoding")
     return result
 
@@ -96,8 +108,10 @@ def _read_state(pin: str, p: Policy, reviewer: TrustKey, rows: list[tuple[int, s
         raise ValueError("outbox row bound")
     attempt = _attempt(rows[0][1])
     validate_ticket(attempt.ticket, p, attempt.permit, reviewer, attempt.started_ms)
+    if attempt.bracket is not None:
+        attempt.bracket.validate(attempt.ticket, p, reviewer, attempt.started_ms)
     digest(attempt.fresh_probe_sha256)
-    head = stable_hash(("apex-demo-outbox-attempt-v1", pin, attempt))
+    head = stable_hash(("apex-demo-outbox-attempt-v1", pin, _attempt_payload(attempt)))
     if head != rows[0][2]:
         raise ValueError("outbox attempt chain")
     if len(rows) == 1:
@@ -134,7 +148,7 @@ def read(path: Path, p: Policy, seal: Claim, keys: dict[str, TrustKey],
 
 def _start(path: Path, p: Policy, seal: Claim, keys: dict[str, TrustKey],
            ticket: Ticket, permit: Claim, current: Probe, now_ms: int,
-           expected_head: str) -> State:
+           expected_head: str, bracket: ApprovedBracket | None = None) -> State:
     pin = binding(p, seal, keys)
     reviewer = keys[p.reviewer_key]
     validate_ticket(ticket, p, permit, reviewer, now_ms)
@@ -144,7 +158,11 @@ def _start(path: Path, p: Policy, seal: Claim, keys: dict[str, TrustKey],
         raise ValueError("fresh broker preflight changed or predates permit")
     if any(o.client_id == ticket.order.client_id for o in current.orders):
         raise ValueError("venue client ID already exists")
-    attempt = Attempt(ticket, permit, current.report_sha256, now_ms)
+    if bracket is not None:
+        bracket.validate(ticket, p, reviewer, now_ms)
+        if current.started_ms < bracket.claim.signed_ms:
+            raise ValueError("broker preflight predates bracket approval")
+    attempt = Attempt(ticket, permit, current.report_sha256, now_ms, bracket)
     db = _connect(path)
     try:
         db.execute("BEGIN IMMEDIATE")
@@ -154,8 +172,9 @@ def _start(path: Path, p: Policy, seal: Claim, keys: dict[str, TrustKey],
             "SELECT seq,payload,head FROM log ORDER BY seq LIMIT 3").fetchall())
         if current_state.state != "EMPTY" or expected_head != GENESIS:
             raise ValueError("one-attempt outbox consumed; never retry")
-        head = stable_hash(("apex-demo-outbox-attempt-v1", pin, attempt))
-        db.execute("INSERT INTO log VALUES (1,?,?)", (canonical_json(attempt), head))
+        head = stable_hash(("apex-demo-outbox-attempt-v1", pin, _attempt_payload(attempt)))
+        db.execute("INSERT INTO log VALUES (1,?,?)",
+                   (canonical_json(_attempt_payload(attempt)), head))
         db.execute("COMMIT")
         return State(pin, head, "SENDING_UNKNOWN_NO_RETRY", attempt, None)
     finally:
@@ -185,10 +204,12 @@ def _finish(path: Path, p: Policy, seal: Claim, keys: dict[str, TrustKey],
 
 def dispatch(path: Path, p: Policy, seal: Claim, keys: dict[str, TrustKey],
              ticket: Ticket, permit: Claim, fresh: Probe, expected_head: str,
-             sender: Callable[[DemoOrder], Response], clock: Callable[[], int]) -> State:
+             sender: Callable[[DemoOrder], Response],
+             clock: Callable[[], int],
+             *, bracket: ApprovedBracket | None = None) -> State:
     """One physical demo call at most per local durable outbox; no live route."""
     now = integer(clock(), 1, MAX_MS)
-    prev = _start(path, p, seal, keys, ticket, permit, fresh, now, expected_head)
+    prev = _start(path, p, seal, keys, ticket, permit, fresh, now, expected_head, bracket)
     after = integer(clock(), now, MAX_MS)
     if after >= ticket.expires_ms:
         return _finish(path, p, seal, keys, prev,

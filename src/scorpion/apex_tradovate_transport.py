@@ -123,7 +123,8 @@ class Client:
             elif query is not None:
                 raise ValueError("unexpected query")
         elif (method != "POST" or self.environment != "DEMO"
-              or path != "order/placeorder" or query is not None or body is None):
+              or path not in ("order/placeorder", "order/placeOSO", "order/cancelOrder",
+                              "order/liquidatePosition") or query is not None or body is None):
             raise ValueError("live or unsupported venue write denied")
         url = ORIGINS[self.environment]+path
         if query:
@@ -157,6 +158,31 @@ class Client:
         if self.environment != "DEMO":
             raise ValueError("live writes disabled")
         return self._request("POST", "order/placeorder", None, order.payload())
+
+
+    def place_demo_bracket(self, order: DemoOrder, stop_ticks: int, target_ticks: int) -> Response:
+        integer(stop_ticks, 1, 10_000_000)
+        integer(target_ticks, 1, 10_000_000)
+        if ((order.limit_ticks-stop_ticks)*order.side <= 0
+                or (target_ticks-order.limit_ticks)*order.side <= 0):
+            raise ValueError("invalid protective bracket geometry")
+        side = "Sell" if order.side == 1 else "Buy"
+        payload = order.payload()
+        payload["bracket1"] = {"action": side, "orderType": "Stop",
+                               "stopPrice": stop_ticks/4}
+        payload["bracket2"] = {"action": side, "orderType": "Limit",
+                               "price": target_ticks/4}
+        return self._request("POST", "order/placeOSO", None, payload)
+
+    def cancel_demo(self, order_id: int) -> Response:
+        return self._request("POST", "order/cancelOrder", None,
+                             {"orderId": integer(order_id, 1, 2**63-1), "isAutomated": True})
+
+    def liquidate_demo(self, account_id: int, contract_id: int) -> Response:
+        return self._request("POST", "order/liquidatePosition", None,
+                             {"accountId": integer(account_id, 1, 2**63-1),
+                              "contractId": integer(contract_id, 1, 2**63-1),
+                              "admin": False})
 
 
 def _objects(payload: object) -> list[dict[str, Any]]:

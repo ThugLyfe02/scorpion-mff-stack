@@ -14,6 +14,7 @@ from . import apex_demo_outbox as outbox
 from . import apex_live_readiness as readiness
 from . import apex_venue_types as venue
 from .apex_attestation import Claim, TrustKey
+from .apex_demo_brackets import ApprovedBracket, Bracket
 from .apex_futures import Quote, integer
 from .apex_futures_cli import _read
 from .apex_paper_lifecycle import Audit, Checkpoint
@@ -57,6 +58,7 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey],
              "recover-inspect": set(),
              "prepare": prepare_fields, "dispatch-demo": prepare_fields | {
                  "permit", "expected_head"},
+             "dispatch-bracket": prepare_fields | {"permit", "expected_head", "bracket"},
              "reconcile": {"expected_head", "probe", "probe_claim"},
              "history-bridge": {"expected_head", "journal_audit", "export", "export_claim"},
              "live-readiness": {"readiness_policy", "readiness_seal", "probe", "probe_claim",
@@ -86,7 +88,7 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey],
     if p.environment != "DEMO":
         raise ValueError("live write and demo commands on live origin denied")
     if mode in ("init", "inspect", "recover-inspect", "reconcile", "dispatch-demo",
-                "history-bridge") and path is None:
+                "history-bridge", "dispatch-bracket") and path is None:
         raise ValueError("durable demo outbox required")
     if mode == "init" and path is not None:
         outbox.initialize(path, p, seal, keys)
@@ -137,7 +139,7 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey],
 
     if mode == "prepare":
         return ticket(admission.reservation(journal, c, approval, r, o, cp, cc))
-    if mode != "dispatch-demo" or path is None or halt is None:
+    if mode not in ("dispatch-demo", "dispatch-bracket") or path is None or halt is None:
         raise ValueError("demo dispatch requires explicit local halt path")
     if halt.exists():
         raise ValueError("operator halt is present")
@@ -147,22 +149,31 @@ def execute(mode: str, data: dict[str, Any], keys: dict[str, TrustKey],
     fresh = collect(p, client, clock)
     with admission.locked_reservation(journal, c, approval, r, o, cp, cc) as res:
         t = ticket(res)
+        bracket = None
+        if mode == "dispatch-bracket":
+            b = data["bracket"]
+            bracket = ApprovedBracket(Bracket(**b["bracket"]), Claim(**b["claim"]))
+            bracket.check_reservation(res)
         if halt.exists():
             raise ValueError("operator halt is present")
 
         def send(order: DemoOrder) -> Response:
             if halt.exists():
                 raise TransportFailure("operator halt; no retry")
+            if bracket is not None:
+                return client.place_demo_bracket(order, bracket.bracket.stop_ticks,
+                                                 bracket.bracket.target_ticks)
             return client.place_demo(order)
 
         return outbox.dispatch(path, p, seal, keys, t, permit, fresh, data["expected_head"],
-                               send, clock)
+                               send, clock, bracket=bracket)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("probe", "init", "inspect", "recover-inspect",
-                                        "prepare", "dispatch-demo", "reconcile", "history-bridge",
+                                        "prepare", "dispatch-demo", "dispatch-bracket", "reconcile",
+                                        "history-bridge",
                                         "live-readiness"))
     for name in ("input", "trust", "out"):
         parser.add_argument("--"+name, type=Path, required=True)
@@ -172,7 +183,8 @@ def main() -> None:
     parser.add_argument("--trust-sha256", required=True)
     args = parser.parse_args()
     data = _read(args.input, args.input_sha256, 64 << 20)
-    authority = "SUPERVISED_DEMO_CANARY_ONLY" if args.mode == "dispatch-demo" else "RESEARCH_ONLY"
+    authority = ("SUPERVISED_DEMO_CANARY_ONLY"
+                 if args.mode in ("dispatch-demo", "dispatch-bracket") else "RESEARCH_ONLY")
     if data.pop("authority", None) != authority:
         raise ValueError("command authority")
     trust = _read(args.trust, args.trust_sha256, 64 << 10)
@@ -191,7 +203,7 @@ def main() -> None:
                  "LIVE_READ_ONLY": "SCORPION_TRADOVATE_LIVE_READ_TOKEN"}.get(environment)
     # Secrets are loaded only for modes that actually contact an external venue.
     token = os.environ.get(token_var) if token_var and args.mode in (
-        "probe", "dispatch-demo") else None
+        "probe", "dispatch-demo", "dispatch-bracket") else None
     fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         result = execute(args.mode, data, keys, lambda: time.time_ns()//1_000_000,
