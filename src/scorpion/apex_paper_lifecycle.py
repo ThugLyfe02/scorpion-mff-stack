@@ -11,9 +11,9 @@ import json
 import os
 import sqlite3
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable
 
 from .apex_attestation import MAX_MS, Claim, TrustKey, digest, distinct_keys, verify
 from .apex_futures import Contract, identifier, integer
@@ -446,9 +446,10 @@ def append(path: Path, campaign: Campaign, approval: Claim, reviewer: TrustKey,
             checked = False  # prior checkpoint cannot certify the new head
             db.execute("INSERT INTO events VALUES (?,?,?,?)",
                        (event.sequence, canonical_json(event), canonical_json(claim), state.head))
-        if guard is not None:
-            if clock_ms is None or integer(clock_ms(), now_ms, MAX_MS) >= guard.expires_ms:
-                raise ValueError("review expired before commit")
+        if guard is not None and (
+            clock_ms is None or integer(clock_ms(), now_ms, MAX_MS) >= guard.expires_ms
+        ):
+            raise ValueError("review expired before commit")
         db.execute("COMMIT")
         return _report(state, checked)
     finally:

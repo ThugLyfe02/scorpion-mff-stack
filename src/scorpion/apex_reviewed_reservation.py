@@ -1,9 +1,9 @@
 """Single-use human-approved shadow journal reservation, never a venue order."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
 
 from .apex_attestation import MAX_MS, Claim, TrustKey, verify
 from .apex_decision_accountability import READY, _validate_verdict

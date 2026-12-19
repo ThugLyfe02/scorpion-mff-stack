@@ -4,8 +4,9 @@ from __future__ import annotations
 import argparse
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .apex_attestation import Claim, TrustKey
 from .apex_futures import integer
