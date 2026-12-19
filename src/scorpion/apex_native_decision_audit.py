@@ -287,7 +287,7 @@ def _overlap(windows: list[tuple[int, int]]) -> tuple[int, int]:
     # Connected components of closed planned windows; not effective sample size.
     components = 0
     stop = -1
-    edges = []
+    edges: list[tuple[int, int]] = []
     for a, b in sorted(windows):
         if a > stop:
             components += 1
