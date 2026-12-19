@@ -10,9 +10,9 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .apex_attestation import MAX_MS, Claim, TrustKey, digest, identifier, verify
+from .apex_attestation import MAX_MS, Claim, TrustKey, digest, verify
 from .apex_demo_outbox import State
-from .apex_futures import integer
+from .apex_futures import identifier, integer
 from .apex_paper_lifecycle import Audit, Campaign, Event, _connect, _read
 from .apex_venue_types import Policy
 from .provenance import stable_hash
@@ -225,10 +225,10 @@ def evaluate(p: Policy, c: Campaign, a: Audit, state: State, export: Export,
                         event = Event(*base, "ACK", jo.identity, jo.intent, "ENTRY", 1,
                                       now_ms, venue_order=str(o.order_id))
                     elif jo.state == "ACKED" and qty == 1 and not recorded_qty:
-                        f = fs[0]
+                        external = fs[0]
                         event = Event(*base, "FILL", jo.identity, jo.intent, "ENTRY", 1,
-                                      now_ms, str(o.order_id), f.identity, f.executed_ms,
-                                      f.price_ticks, f.fee_cents)
+                                      now_ms, str(o.order_id), external.identity,
+                                      external.executed_ms, external.price_ticks, external.fee_cents)
                     elif o.status in ("Canceled", "Rejected", "Expired", "Unknown"):
                         reasons.add("OPERATOR_TERMINAL_OR_UNKNOWN_STATUS_REVIEW")
     disposition = ("PROPOSE_NEXT_SIGNED_OBSERVATION" if event else

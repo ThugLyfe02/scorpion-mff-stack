@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from .apex_attestation import MAX_MS, Claim, TrustKey, digest, distinct_keys, verify
 from .apex_futures import integer
-from .apex_loss_memory import Memory
+from .apex_loss_memory import Memory, Row
 from .apex_venue_types import Policy as VenuePolicy
 from .apex_venue_types import Probe, blockers
 from .provenance import stable_hash
@@ -107,7 +107,7 @@ def evaluate(p: Policy, seal: Claim, venue: VenuePolicy, probe: Probe, probe_cla
             or not probe.observed_ms <= probe_claim.signed_ms <= now_ms):
         raise ValueError("readiness scope")
     issues = set(blockers(venue, probe, now_ms, flat=True))
-    rows = []
+    rows: list[Row] = []
     campaigns = 0
     for owner, record in zip(campaign_strategies, paper.records, strict=True):
         if any(row.strategy_sha256 != owner for row in record.rows):

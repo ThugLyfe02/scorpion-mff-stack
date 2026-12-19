@@ -172,7 +172,8 @@ def _positions(p: Policy, payload: object) -> tuple[Position, ...]:
     for x in _objects(payload):
         owner = integer(x.get("accountId"), 1, 2**63-1)
         if owner == p.account_id:
-            rows.append(Position(x.get("contractId"), x.get("netPos")))
+            rows.append(Position(integer(x.get("contractId"), 1, 2**63-1),
+                                 integer(x.get("netPos"), -10000, 10000)))
     if len({r.contract_id for r in rows}) != len(rows):
         raise TransportFailure("duplicate venue position")
     return tuple(sorted(rows, key=lambda r: r.contract_id))
@@ -183,9 +184,13 @@ def _orders(p: Policy, payload: object) -> tuple[Order, ...]:
     for x in _objects(payload):
         owner = integer(x.get("accountId"), 1, 2**63-1)
         if owner == p.account_id:
-            side = {"Buy": 1, "Sell": -1}.get(x.get("action"), 0)
-            rows.append(Order(x.get("id"), x.get("contractId"), side, x.get("ordStatus"),
-                              x.get("clOrdId")))
+            action, status, client_id = x.get("action"), x.get("ordStatus"), x.get("clOrdId")
+            if (not isinstance(action, str) or not isinstance(status, str)
+                    or (client_id is not None and not isinstance(client_id, str))):
+                raise TransportFailure("provider order field types")
+            side = {"Buy": 1, "Sell": -1}.get(action, 0)
+            rows.append(Order(integer(x.get("id"), 1, 2**63-1),
+                              integer(x.get("contractId"), 1, 2**63-1), side, status, client_id))
     if len({r.order_id for r in rows}) != len(rows):
         raise TransportFailure("duplicate venue order")
     return tuple(sorted(rows, key=lambda r: r.order_id))
