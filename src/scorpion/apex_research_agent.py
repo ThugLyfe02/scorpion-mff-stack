@@ -26,12 +26,13 @@ from .apex_wave11_cli import execute as diagnostic_execute
 from .apex_wave14_cli import execute as provenance_execute
 from .apex_wave21_cli import execute as calibration_execute
 from .apex_wave22_cli import execute as replication_execute
+from .apex_wave27_cli import execute as tournament_execute
 from .provenance import canonical_json, stable_hash
 
 MODES = ("atlas", "repair", "integrity", "fragility", "overlap", "delay", "redundancy", "regimes",
          "fingerprint", "lag", "factorial", "capacity-frontier", "challenger", "monitor",
          "experiment-ledger", "gap-calibration", "transitions", "forecast-calibration",
-         "capture-replication")
+         "capture-replication", "opportunity-tournament")
 MAX_OUTPUT = 8 << 20
 MAX_DB = 128 << 20
 
@@ -290,6 +291,9 @@ def run_task(task: Task, input_root: Path, keys: dict[str, TrustKey]) -> str:
         value = (calibration_execute("calibrate", data, keys, as_of)
                  if task.mode == "forecast-calibration"
                  else replication_execute(data, keys, as_of))
+    elif task.mode == "opportunity-tournament":
+        as_of = integer(data.pop("as_of_ms"), 1, MAX_MS)
+        value = tournament_execute(data, keys, as_of)
     else:
         value = diagnostic_execute(task.mode, data, keys)
     raw = canonical_json(value)
