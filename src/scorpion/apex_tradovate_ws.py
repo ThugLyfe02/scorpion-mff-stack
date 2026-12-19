@@ -195,35 +195,37 @@ async def capture(p: Policy, user_id: int, token: str, seconds: int,
 
     trace.on_request_redirect.append(reject_redirect)
     try:
-        async with aiohttp.ClientSession(trust_env=False, trace_configs=[trace],
-                                         timeout=aiohttp.ClientTimeout(total=10)) as session:
-            async with session.ws_connect(ORIGINS[p.environment], max_msg_size=MAX_FRAME,
-                                          autoping=True) as ws:
-                loop = asyncio.get_running_loop()
-                deadline = loop.time()+seconds
-                last_message = loop.time()
-                while loop.time() < deadline and clock() < p.expires_ms:
-                    remaining = deadline-loop.time()
-                    try:
-                        msg = await asyncio.wait_for(ws.receive(), min(2.5, remaining))
-                    except TimeoutError:
-                        if loop.time()-last_message > 10:
-                            m.fail()
-                            break
-                        await ws.send_str("[]")
-                        continue
-                    last_message = loop.time()
-                    if msg.type != aiohttp.WSMsgType.TEXT:
+        async with (
+            aiohttp.ClientSession(trust_env=False, trace_configs=[trace],
+                                  timeout=aiohttp.ClientTimeout(total=10)) as session,
+            session.ws_connect(ORIGINS[p.environment], max_msg_size=MAX_FRAME,
+                               autoping=True) as ws,
+        ):
+            loop = asyncio.get_running_loop()
+            deadline = loop.time()+seconds
+            last_message = loop.time()
+            while loop.time() < deadline and clock() < p.expires_ms:
+                remaining = deadline-loop.time()
+                try:
+                    msg = await asyncio.wait_for(ws.receive(), min(2.5, remaining))
+                except TimeoutError:
+                    if loop.time()-last_message > 10:
                         m.fail()
                         break
-                    for action in m.feed(msg.data):
-                        if action == "HEARTBEAT":
-                            await ws.send_str("[]")
-                        elif action == "AUTH":
-                            await ws.send_str("authorize\n1\n\n"+token)
-                        elif action == "SYNC":
-                            await ws.send_str("user/syncrequest\n2\n\n"+
-                                              json.dumps({"users": [m.user_id]}))
+                    await ws.send_str("[]")
+                    continue
+                last_message = loop.time()
+                if msg.type != aiohttp.WSMsgType.TEXT:
+                    m.fail()
+                    break
+                for action in m.feed(msg.data):
+                    if action == "HEARTBEAT":
+                        await ws.send_str("[]")
+                    elif action == "AUTH":
+                        await ws.send_str("authorize\n1\n\n"+token)
+                    elif action == "SYNC":
+                        await ws.send_str("user/syncrequest\n2\n\n"+
+                                          json.dumps({"users": [m.user_id]}))
     except (aiohttp.ClientError, TimeoutError, OSError, ValueError):
         m.fail()
     if m.state != "MONITORING":
