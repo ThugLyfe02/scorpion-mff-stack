@@ -28,7 +28,8 @@ from .apex_review_coordinator import Dossier
 from .apex_wave5_cli import _scope
 from .apex_wave10_cli import _campaign
 from .apex_wave23_cli import evaluate as paper_review
-from .apex_wave27_cli import _protocol, admission, execute as tournament
+from .apex_wave27_cli import _protocol, admission
+from .apex_wave27_cli import execute as tournament
 from .provenance import canonical_json, stable_hash
 
 
