@@ -54,4 +54,6 @@ def build_dependency_graph(
     for index, left in enumerate(strategies):
         for right in strategies[index + 1 :]:
             edges.append(dependency_edge(left, right))
-    return tuple(sorted(edges, key=lambda item: (-item.dependency_score, item.left_id, item.right_id)))
+    return tuple(
+        sorted(edges, key=lambda item: (-item.dependency_score, item.left_id, item.right_id))
+    )

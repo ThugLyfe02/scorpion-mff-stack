@@ -61,7 +61,7 @@ def score_epistemic_trust(item: EvidenceTrustInput) -> EpistemicTrust:
         if score >= 0.30
         else "UNTRUSTED"
     )
-    weakest = min(positive, key=positive.get)
+    weakest = min(positive, key=lambda key: positive[key])
     return EpistemicTrust(item.evidence_id, score, status, weakest)
 
 
@@ -76,4 +76,4 @@ def freshness_score(
     current = (now or datetime.now(UTC)).astimezone(UTC)
     observed = observed_at.astimezone(UTC)
     age_days = max(0.0, (current - observed).total_seconds() / 86400.0)
-    return 0.5 ** (age_days / half_life_days)
+    return float(0.5 ** (age_days / half_life_days))

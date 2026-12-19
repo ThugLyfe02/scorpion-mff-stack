@@ -1,0 +1,122 @@
+"""One-command offline evidence capture, verification and sealing."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .learning import learn_execution
+from .ledger import Lake, utc
+from .operations import (
+    capture_runtime,
+    chaos_drills,
+    import_exchange,
+    report,
+    seal_report,
+    write_json,
+)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lake", required=True, type=Path)
+    sub = parser.add_subparsers(dest="command", required=True)
+    verify = sub.add_parser("verify")
+    verify.add_argument("--anchor-seq", type=int)
+    verify.add_argument("--anchor-hash")
+    sub.add_parser("report")
+    capture = sub.add_parser("capture")
+    capture.add_argument("--runtime", type=Path, required=True)
+    capture.add_argument("--namespace", required=True)
+    bridge = sub.add_parser("import-stock")
+    bridge.add_argument("--exchange", type=Path, required=True)
+    seal = sub.add_parser("seal")
+    seal.add_argument("--session", required=True)
+    seal.add_argument("--code-hash", required=True)
+    seal.add_argument("--policy-hash", required=True)
+    seal.add_argument("--assumptions-hash", required=True)
+    seal.add_argument("--output", type=Path, required=True)
+    backup = sub.add_parser("backup")
+    backup.add_argument("--target", type=Path, required=True)
+    sub.add_parser("chaos")
+    learn = sub.add_parser("learn")
+    learn.add_argument("--code-hash", required=True)
+    learn.add_argument("--policy-hash", required=True)
+    learn.add_argument("--fee-bps", type=float, required=True)
+    cycle = sub.add_parser("cycle")
+    cycle.add_argument("--runtime", type=Path, required=True)
+    cycle.add_argument("--namespace", required=True)
+    cycle.add_argument("--seconds", type=int, default=60)
+    cycle.add_argument("--iterations", type=int, default=1)
+    cycle.add_argument("--code-hash")
+    cycle.add_argument("--policy-hash")
+    cycle.add_argument("--fee-bps", type=float)
+    args = parser.parse_args()
+    lake = Lake(args.lake)
+    if args.command == "verify":
+        if (args.anchor_seq is None) != (args.anchor_hash is None):
+            parser.error("both anchor fields required")
+        anchor = (args.anchor_seq, args.anchor_hash) if args.anchor_seq is not None else None
+        output: object = lake.verify(anchor)
+    elif args.command == "report":
+        output = report(lake)
+    elif args.command == "capture":
+        lake.verify()
+        output = capture_runtime(lake, args.runtime, namespace=args.namespace)
+    elif args.command == "import-stock":
+        output = {"imported": import_exchange(lake, args.exchange)}
+    elif args.command == "seal":
+        output = seal_report(
+            lake,
+            session=args.session,
+            code_hash=args.code_hash,
+            policy_hash=args.policy_hash,
+            assumptions_hash=args.assumptions_hash,
+        )
+        write_json(args.output, output)
+    elif args.command == "backup":
+        output = lake.backup(args.target)
+    elif args.command == "learn":
+        output = {
+            "execution_assets": learn_execution(
+                lake, code_hash=args.code_hash, policy_hash=args.policy_hash, fee_bps=args.fee_bps
+            )
+        }
+    elif args.command == "chaos":
+        drills = chaos_drills()
+        output = drills
+        print(json.dumps(output, sort_keys=True))
+        return 0 if all(drills.values()) else 1
+    else:
+        if args.seconds < 1 or args.iterations < 1:
+            parser.error("positive interval and iteration limit required")
+        learning = (args.code_hash, args.policy_hash, args.fee_bps)
+        if any(v is not None for v in learning) and any(v is None for v in learning):
+            parser.error("learning requires all three code/policy/fee options")
+        for i in range(args.iterations):
+            lake.verify()
+            counts = capture_runtime(lake, args.runtime, namespace=args.namespace)
+            if all(v is not None for v in learning):
+                counts["execution_assets"] = learn_execution(
+                    lake, code_hash=args.code_hash, policy_hash=args.policy_hash, fee_bps=args.fee_bps
+                )
+            print(
+                json.dumps(
+                    {"at": utc(datetime.now(UTC)), "captured": counts, "report": report(lake)},
+                    sort_keys=True,
+                ),
+                flush=True,
+            )
+            if i < args.iterations - 1:
+                time.sleep(args.seconds)
+        return 0
+    print(json.dumps(output, sort_keys=True, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
