@@ -13,6 +13,7 @@ import sqlite3
 import stat
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Callable
 
 from .apex_attestation import MAX_MS, Claim, TrustKey, digest, distinct_keys, verify
 from .apex_futures import Contract, identifier, integer
@@ -396,15 +397,37 @@ def audit(path: Path, campaign: Campaign, approval: Claim, reviewer: TrustKey,
         db.close()
 
 
+@dataclass(frozen=True, slots=True)
+class EntryGuard:
+    """Opt-in compare-and-swap for a reviewed shadow reservation."""
+    audit_sha256: str
+    expires_ms: int
+
+    def __post_init__(self) -> None:
+        digest(self.audit_sha256)
+        integer(self.expires_ms, 1, MAX_MS)
+
+
 def append(path: Path, campaign: Campaign, approval: Claim, reviewer: TrustKey,
            observer: TrustKey, event: Event, claim: Claim, now_ms: int,
-           point: Checkpoint | None = None, point_claim: Claim | None = None) -> Audit:
+           point: Checkpoint | None = None, point_claim: Claim | None = None, *,
+           guard: EntryGuard | None = None, clock_ms: Callable[[], int] | None = None) -> Audit:
     integer(now_ms, 1, MAX_MS)
     db = _connect(path)
     try:
         db.execute("BEGIN IMMEDIATE")
         state, heads = _read(db, campaign, approval, reviewer, observer)
         checked = _checkpoint(state, heads, point, point_claim, observer)
+        if guard is not None:
+            if clock_ms is None or event.kind != "RESERVE" or event.leg != "ENTRY":
+                raise ValueError("review guard scope")
+            actual_ms = integer(clock_ms(), now_ms, MAX_MS)
+            if (not checked or _report(state, checked).report_sha256 != guard.audit_sha256
+                    or event.sequence != state.sequence+1 or actual_ms >= guard.expires_ms):
+                raise ValueError("stale reviewed reservation")
+            now_ms = actual_ms
+        elif clock_ms is not None:
+            raise ValueError("clock requires review guard")
         if event.sequence <= state.sequence:
             existing = db.execute("SELECT event,claim FROM events WHERE seq=?",
                                   (event.sequence,)).fetchone()
@@ -423,6 +446,9 @@ def append(path: Path, campaign: Campaign, approval: Claim, reviewer: TrustKey,
             checked = False  # prior checkpoint cannot certify the new head
             db.execute("INSERT INTO events VALUES (?,?,?,?)",
                        (event.sequence, canonical_json(event), canonical_json(claim), state.head))
+        if guard is not None:
+            if clock_ms is None or integer(clock_ms(), now_ms, MAX_MS) >= guard.expires_ms:
+                raise ValueError("review expired before commit")
         db.execute("COMMIT")
         return _report(state, checked)
     finally:

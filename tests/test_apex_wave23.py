@@ -1,26 +1,26 @@
 from __future__ import annotations
 
-import unittest
 import json
 import tempfile
-from pathlib import Path
+import unittest
 from dataclasses import replace
+from pathlib import Path
 
+import test_apex_wave22 as wave22
 from test_apex_wave5 import HEX, key, sign
 from test_apex_wave9 import fixture
-import test_apex_wave22 as wave22
 
 from scorpion.apex_entry_verdict import Evidence, Policy, Portfolio, Qualification, Source, Verdict
 from scorpion.apex_futures import Quote, Signal
+from scorpion.apex_native import NativePolicy
+from scorpion.apex_native_decision_audit import CalibrationProtocol, Model
 from scorpion.apex_paper_lifecycle import GENESIS, Checkpoint, audit, initialize
 from scorpion.apex_portfolio_guard import AccountLimit, AccountState, Exposure, GuardPolicy, Shock
 from scorpion.apex_provider_reconcile import Snapshot
-from scorpion.apex_wave23_cli import execute
-from scorpion.apex_native import NativePolicy
-from scorpion.apex_native_decision_audit import CalibrationProtocol, Model
 from scorpion.apex_replication_audit import Report, Row
 from scorpion.apex_review_coordinator import ReviewPolicy, coordinate
 from scorpion.apex_transfer import Rational
+from scorpion.apex_wave23_cli import execute
 from scorpion.provenance import canonical_json, stable_hash
 
 

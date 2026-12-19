@@ -20,8 +20,8 @@ from .apex_wave22_cli import execute as challenge_execute
 from .provenance import canonical_json
 
 
-def execute(data: dict[str, Any], keys: dict[str, TrustKey],
-            journal: Path, now_ms: int) -> Dossier:
+def evaluate(data: dict[str, Any], keys: dict[str, TrustKey],
+             journal: Path, now_ms: int) -> tuple[Dossier, Verdict]:
     _scope(data, {"historical", "current", "review_policy", "review_policy_seal"})
     historical, current = data["historical"], data["current"]
     cp_raw = dict(historical["calibration"])
@@ -41,10 +41,16 @@ def execute(data: dict[str, Any], keys: dict[str, TrustKey],
     verdict = review_execute(current, keys, journal, now_ms)
     if not isinstance(verdict, Verdict):
         raise ValueError("fresh journal-backed verdict required")
-    return coordinate(_campaign(current["journal_audit"]["campaign"]),
+    dossier = coordinate(_campaign(current["journal_audit"]["campaign"]),
                       current["intent_id"], Qualification(**current["qualification"]), verdict,
                       _campaign(historical["campaign"]), cp, report, policy, seal,
                       keys[seal.key_id], source_ms, now_ms)
+    return dossier, verdict
+
+
+def execute(data: dict[str, Any], keys: dict[str, TrustKey],
+            journal: Path, now_ms: int) -> Dossier:
+    return evaluate(data, keys, journal, now_ms)[0]
 
 
 def main() -> None:
