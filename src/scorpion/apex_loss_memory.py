@@ -53,8 +53,9 @@ class Policy:
         integer(self.base_micro, 1, 10000)
         schedule = self.reduction_bps_by_loss
         if (not 2 <= len(schedule) <= 32 or schedule[0] != 10000 or schedule[-1] != 0
+                or schedule[1] >= 10000
                 or any(type(x) is not int or not 0 <= x <= 10000 for x in schedule)
-                or any(a < b for a, b in zip(schedule, schedule[1:]))):
+                or any(a < b for a, b in zip(schedule, schedule[1:], strict=False))):
             raise ValueError("nonincreasing account risk schedule")
 
 

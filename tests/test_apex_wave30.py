@@ -87,6 +87,17 @@ class ArchiveTests(unittest.TestCase):
         self.assertIn("ACCOUNT_ROSTER_LOSS_BUDGET", g.blockers)
         self.assertFalse(g.authorizes_orders)
 
+    def test_bad_dual_signature_leaves_archive_at_genesis(self):
+        f = self.f
+        record = self.call("prepare", self.prepare)
+        ac = sign(f.r, "apex-loss-memory-record-account", 512, stable_hash(record))
+        bad = sign(f.o, "apex-loss-memory-record-observer", 513, HEX)
+        with self.assertRaises(ValueError):
+            self.call("append", dict(self.prepare, account_claim=ac, observer_claim=bad))
+        self.assertEqual(self.call("memory", dict(self.common, expected_head=GENESIS)).records, ())
+        with self.assertRaises(ValueError):
+            replace(self.p, reduction_bps_by_loss=(10000, 10000, 0))
+
     def test_reject_late_context_and_snapshot(self):
         f = self.f
         ctx = self.prepare["contexts"][0]["context"]
