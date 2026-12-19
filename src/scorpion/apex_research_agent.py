@@ -24,11 +24,14 @@ from .apex_wave8_cli import execute as native_execute
 from .apex_wave10_cli import execute as paper_execute
 from .apex_wave11_cli import execute as diagnostic_execute
 from .apex_wave14_cli import execute as provenance_execute
+from .apex_wave21_cli import execute as calibration_execute
+from .apex_wave22_cli import execute as replication_execute
 from .provenance import canonical_json, stable_hash
 
 MODES = ("atlas", "repair", "integrity", "fragility", "overlap", "delay", "redundancy", "regimes",
          "fingerprint", "lag", "factorial", "capacity-frontier", "challenger", "monitor",
-         "experiment-ledger", "gap-calibration", "transitions")
+         "experiment-ledger", "gap-calibration", "transitions", "forecast-calibration",
+         "capture-replication")
 MAX_OUTPUT = 8 << 20
 MAX_DB = 128 << 20
 
@@ -280,6 +283,13 @@ def run_task(task: Task, input_root: Path, keys: dict[str, TrustKey]) -> str:
         value = provenance_execute(task.mode, data, keys)
     elif task.mode == "gap-calibration":
         value = provenance_execute(task.mode, data, keys, journal_root=input_root)
+    elif task.mode in ("forecast-calibration", "capture-replication"):
+        # Explicit historical as-of time is part of the pinned input so replay
+        # remains deterministic; this is not an independent wall-clock proof.
+        as_of = integer(data.pop("as_of_ms"), 1, MAX_MS)
+        value = (calibration_execute("calibrate", data, keys, as_of)
+                 if task.mode == "forecast-calibration"
+                 else replication_execute(data, keys, as_of))
     else:
         value = diagnostic_execute(task.mode, data, keys)
     raw = canonical_json(value)
