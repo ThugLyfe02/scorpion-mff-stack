@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .apex_attestation import MAX_MS, Claim, TrustKey, digest, distinct_keys, verify
 from .apex_futures import Contract, identifier, integer
+from .apex_gate_types import PREFIX, Admission, Enrolled, parse_admission, parse_enrollment
 from .apex_paper_evidence import Intent, PaperFill
 from .provenance import canonical_json, stable_hash
 
@@ -177,6 +178,7 @@ class _State:
         self.last_signed_ms = approval_ms
         self.head = GENESIS
         self.sequence = 0
+        self.enrolled: Enrolled | None = None
 
     def exposures(self) -> tuple[int, int]:
         factor = {i.identity: 1 if i.root.startswith("M") else 10
@@ -310,8 +312,14 @@ def _binding(campaign: Campaign, approval: Claim, reviewer: TrustKey, observer: 
 
 
 def initialize(path: Path, campaign: Campaign, approval: Claim,
-               reviewer: TrustKey, observer: TrustKey) -> None:
+               reviewer: TrustKey, observer: TrustKey, *,
+               enrollment: Enrolled | None = None) -> None:
     binding = _binding(campaign, approval, reviewer, observer)
+    if campaign.identity.startswith(PREFIX) != (enrollment is not None):
+        raise ValueError("protected campaign requires signed gate enrollment")
+    if enrollment is not None:
+        enrollment.validate(stable_hash(campaign), campaign.starts_ms, reviewer, observer)
+        binding = stable_hash(("apex-gated-header-v1", binding, enrollment))
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     os.close(fd)
     db = _connect(path)
@@ -321,18 +329,55 @@ def initialize(path: Path, campaign: Campaign, approval: Claim,
         db.execute("INSERT INTO header VALUES (?)", (binding,))
         db.execute("CREATE TABLE events(seq INTEGER PRIMARY KEY, event TEXT NOT NULL,"
                    " claim TEXT NOT NULL, digest TEXT NOT NULL)")
+        if enrollment is not None:
+            db.execute("CREATE TABLE enrollment(payload TEXT NOT NULL)")
+            db.execute("INSERT INTO enrollment VALUES (?)", (canonical_json(enrollment),))
+            db.execute("CREATE TABLE admission(seq INTEGER PRIMARY KEY, payload TEXT NOT NULL)")
         db.execute("COMMIT")
     finally:
         db.close()
 
 
+def _apply_admission(state: _State, event: Event, claim: Claim, reviewer: TrustKey,
+                     observer: TrustKey, proof: Admission | None) -> None:
+    if state.enrolled is None or event.kind != "RESERVE" or event.leg != "ENTRY":
+        if proof is not None:
+            raise ValueError("proof outside protected entry")
+        state.apply(event, claim, reviewer, observer)
+        return
+    if proof is None or event.intent not in state.intents:
+        raise ValueError("mandatory entry gate proof missing")
+    intent = state.intents[event.intent]
+    micro = event.quantity*(1 if intent.root.startswith("M") else 10)
+    proof.validate(state.enrolled, reviewer, observer, _report(state, True).report_sha256,
+                   stable_hash(event), event.observed_ms, claim.signed_ms, micro)
+    state.apply(event, claim, reviewer, observer)
+    # Bind the proof into the checkpoint chain, not just an auxiliary table.
+    state.head = stable_hash(("apex-protected-entry-v1", state.head, proof))
+
+
 def _read(db: sqlite3.Connection, campaign: Campaign, approval: Claim,
           reviewer: TrustKey, observer: TrustKey) -> tuple[_State, tuple[str, ...]]:
-    if db.execute("SELECT binding FROM header").fetchall() != [
-        (_binding(campaign, approval, reviewer, observer),)
-    ]:
-        raise ValueError("journal binding")
+    binding = _binding(campaign, approval, reviewer, observer)
     state = _State(campaign, approval.signed_ms)
+    proofs: dict[int, Admission] = {}
+    if campaign.identity.startswith(PREFIX):
+        rows = db.execute("SELECT payload FROM enrollment LIMIT 2").fetchall()
+        if len(rows) != 1 or len(rows[0][0]) > 16384:
+            raise ValueError("protected enrollment missing or oversized")
+        state.enrolled = parse_enrollment(rows[0][0])
+        state.enrolled.validate(state.pin, campaign.starts_ms, reviewer, observer)
+        binding = stable_hash(("apex-gated-header-v1", binding, state.enrolled))
+        proof_rows = db.execute("SELECT seq,payload FROM admission LIMIT ?",
+                                (MAX_EVENTS+1,)).fetchall()
+        if len(proof_rows) > MAX_EVENTS:
+            raise ValueError("admission count")
+        for seq, payload in proof_rows:
+            if len(payload) > 16384:
+                raise ValueError("admission size")
+            proofs[seq] = parse_admission(payload)
+    if db.execute("SELECT binding FROM header").fetchall() != [(binding,)]:
+        raise ValueError("journal binding")
     heads = [GENESIS]
     rows = db.execute("SELECT seq,event,claim,digest FROM events ORDER BY seq LIMIT ?",
                       (MAX_EVENTS+1,)).fetchall()
@@ -343,11 +388,13 @@ def _read(db: sqlite3.Connection, campaign: Campaign, approval: Claim,
             raise ValueError("event size bound")
         event = Event(**json.loads(raw_event))
         claim = Claim(**json.loads(raw_claim))
-        state.apply(event, claim, reviewer, observer)
+        _apply_admission(state, event, claim, reviewer, observer, proofs.pop(seq, None))
         if (seq != state.sequence or head != state.head or raw_event != canonical_json(event)
                 or raw_claim != canonical_json(claim)):
             raise ValueError("journal tampering")
         heads.append(head)
+    if proofs:
+        raise ValueError("orphan admission")
     return state, tuple(heads)
 
 
@@ -411,13 +458,23 @@ class EntryGuard:
 def append(path: Path, campaign: Campaign, approval: Claim, reviewer: TrustKey,
            observer: TrustKey, event: Event, claim: Claim, now_ms: int,
            point: Checkpoint | None = None, point_claim: Claim | None = None, *,
-           guard: EntryGuard | None = None, clock_ms: Callable[[], int] | None = None) -> Audit:
+           guard: EntryGuard | None = None, clock_ms: Callable[[], int] | None = None,
+           admission: Admission | None = None) -> Audit:
     integer(now_ms, 1, MAX_MS)
     db = _connect(path)
     try:
         db.execute("BEGIN IMMEDIATE")
         state, heads = _read(db, campaign, approval, reviewer, observer)
         checked = _checkpoint(state, heads, point, point_claim, observer)
+        protected_entry = (state.enrolled is not None and event.kind == "RESERVE"
+                           and event.leg == "ENTRY")
+        if protected_entry:
+            if admission is None or guard is None:
+                raise ValueError("mandatory protected entry gate")
+            if guard.expires_ms > admission.ticket.expires_ms:
+                guard = EntryGuard(guard.audit_sha256, admission.ticket.expires_ms)
+        elif admission is not None:
+            raise ValueError("admission outside protected entry")
         if guard is not None:
             if clock_ms is None or event.kind != "RESERVE" or event.leg != "ENTRY":
                 raise ValueError("review guard scope")
@@ -442,7 +499,10 @@ def append(path: Path, campaign: Campaign, approval: Claim, reviewer: TrustKey,
                     now_ms >= contract.end_ms or (event.leg == "ENTRY" and
                     now_ms >= intent.expires_ms))):
                 raise ValueError("event future or reservation expired")
-            state.apply(event, claim, reviewer, observer)
+            _apply_admission(state, event, claim, reviewer, observer, admission)
+            if admission is not None:
+                db.execute("INSERT INTO admission VALUES (?,?)",
+                           (event.sequence, canonical_json(admission)))
             checked = False  # prior checkpoint cannot certify the new head
             db.execute("INSERT INTO events VALUES (?,?,?,?)",
                        (event.sequence, canonical_json(event), canonical_json(claim), state.head))

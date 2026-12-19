@@ -9,6 +9,7 @@ from .apex_attestation import MAX_MS, Claim, TrustKey, verify
 from .apex_decision_accountability import READY, _validate_verdict
 from .apex_entry_verdict import Verdict
 from .apex_futures import integer
+from .apex_gate_types import Admission
 from .apex_paper_lifecycle import Audit, Campaign, Checkpoint, EntryGuard, Event, append
 from .apex_review_coordinator import Dossier
 from .provenance import stable_hash
@@ -34,7 +35,8 @@ class Receipt:
 def reserve(path: Path, campaign: Campaign, approval: Claim, reviewer: TrustKey,
             observer: TrustKey, checkpoint: Checkpoint, checkpoint_claim: Claim,
             dossier: Dossier, verdict: Verdict, review_claim: Claim,
-            event: Event, event_claim: Claim, clock_ms: Callable[[], int]) -> Receipt:
+            event: Event, event_claim: Claim, clock_ms: Callable[[], int], *,
+            admission: Admission | None = None) -> Receipt:
     """Internal helper: dossier/verdict must be freshly recomputed from signed inputs."""
     _validate_verdict(verdict)
     values = (dossier.campaign_sha256, dossier.intent_sha256, dossier.research_sha256,
@@ -75,7 +77,8 @@ def reserve(path: Path, campaign: Campaign, approval: Claim, reviewer: TrustKey,
     # wall clock are checked again. An exact retry intentionally fails closed.
     result = append(path, campaign, approval, reviewer, observer, event, event_claim, now,
                     checkpoint, checkpoint_claim,
-                    guard=EntryGuard(verdict.audit_sha256, dossier.expires_ms), clock_ms=clock_ms)
+                    guard=EntryGuard(verdict.audit_sha256, dossier.expires_ms), clock_ms=clock_ms,
+                    admission=admission)
     fields = (dossier.report_sha256, verdict.report_sha256, stable_hash(review_claim),
               stable_hash(event), result)
     return Receipt(*fields, stable_hash(("apex-reviewed-reservation-receipt-v1", fields)))

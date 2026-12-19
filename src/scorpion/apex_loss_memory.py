@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, fields
 from pathlib import Path
 
@@ -270,6 +272,26 @@ def read(path: Path, p: Policy, seal: Claim, keys: dict[str, TrustKey],
             "SELECT entry FROM records ORDER BY ordinal").fetchall())
         return _material(p, seal, entries, keys, expected_head)
     finally:
+        db.close()
+
+
+@contextmanager
+def locked_read(path: Path, p: Policy, seal: Claim, keys: dict[str, TrustKey],
+                expected_head: str) -> Iterator[Memory]:
+    """Lock the archive before reading and through the journal commit."""
+    pin = binding(p, seal, keys)
+    db = _connect(path)
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT binding FROM header").fetchall() != [(pin,)]:
+            raise ValueError("archive binding")
+        rows = db.execute("SELECT entry FROM records ORDER BY ordinal LIMIT 33").fetchall()
+        if len(rows) > 32:
+            raise ValueError("archive length")
+        entries = tuple(_entry(row[0]) for row in rows)
+        yield _material(p, seal, entries, keys, expected_head)
+    finally:
+        # It is deliberately read-only; rollback releases the write reservation.
         db.close()
 
 

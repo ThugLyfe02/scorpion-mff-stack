@@ -9,6 +9,7 @@ from .apex_attestation import MAX_MS, Claim, TrustKey, verify
 from .apex_economic_witness import Witness
 from .apex_entry_verdict import Verdict
 from .apex_futures import integer
+from .apex_gate_types import Admission
 from .apex_paper_lifecycle import Campaign, Checkpoint, Event
 from .apex_review_coordinator import Dossier
 from .apex_reviewed_reservation import Receipt, reserve
@@ -30,7 +31,8 @@ def consume(path: Path, campaign: Campaign, approval: Claim, reviewer: TrustKey,
             observer: TrustKey, checkpoint: Checkpoint, checkpoint_claim: Claim,
             dossier: Dossier, verdict: Verdict, witness: Witness, economic_claim: Claim,
             review_claim: Claim, event: Event, event_claim: Claim,
-            clock_ms: Callable[[], int]) -> EconomicReceipt:
+            clock_ms: Callable[[], int], *,
+            admission: Admission | None = None) -> EconomicReceipt:
     """Internal helper; current witness must be recomputed by the caller."""
     values = (witness.dossier_sha256, witness.history_sha256, witness.evidence_sha256,
               witness.cohort, witness.evaluated_ms, witness.expires_ms,
@@ -58,6 +60,6 @@ def consume(path: Path, campaign: Campaign, approval: Claim, reviewer: TrustKey,
 
     shadow = reserve(path, campaign, approval, reviewer, observer, checkpoint,
                      checkpoint_claim, dossier, verdict, review_claim, event, event_claim,
-                     bounded_clock)
+                     bounded_clock, admission=admission)
     fields = (witness.report_sha256, stable_hash(economic_claim), shadow)
     return EconomicReceipt(*fields, stable_hash(("apex-economic-shadow-receipt-v1", fields)))

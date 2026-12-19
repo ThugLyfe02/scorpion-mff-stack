@@ -10,6 +10,7 @@ from .apex_economic_reservation import EconomicReceipt, consume
 from .apex_economic_witness import Witness
 from .apex_entry_verdict import Verdict
 from .apex_futures import integer
+from .apex_gate_types import Admission
 from .apex_loss_recovery import Report
 from .apex_paper_lifecycle import Campaign, Checkpoint, Event
 from .apex_review_coordinator import Dossier
@@ -31,7 +32,8 @@ def consume_recovery(path: Path, campaign: Campaign, approval: Claim, reviewer: 
                      observer: TrustKey, checkpoint: Checkpoint, checkpoint_claim: Claim,
                      dossier: Dossier, verdict: Verdict, witness: Witness, recovery: Report,
                      recovery_claim: Claim, economic_claim: Claim, review_claim: Claim,
-                     event: Event, event_claim: Claim, clock_ms: Callable[[], int]) -> Receipt:
+                     event: Event, event_claim: Claim, clock_ms: Callable[[], int], *,
+            admission: Admission | None = None) -> Receipt:
     """Internal helper; CLI recomputes recovery, witness and existing entry dossier."""
     values = (recovery.campaign_sha256, recovery.policy_sha256, recovery.audit_sha256,
               recovery.comparison_sha256, recovery.witness_sha256, recovery.evidence_sha256,
@@ -71,6 +73,6 @@ def consume_recovery(path: Path, campaign: Campaign, approval: Claim, reviewer: 
 
     shadow = consume(path, campaign, approval, reviewer, observer, checkpoint, checkpoint_claim,
                      dossier, verdict, witness, economic_claim, review_claim, event, event_claim,
-                     bounded_clock)
+                     bounded_clock, admission=admission)
     fields = (recovery.report_sha256, stable_hash(recovery_claim), shadow)
     return Receipt(*fields, stable_hash(("apex-post-loss-shadow-receipt-v1", fields)))
