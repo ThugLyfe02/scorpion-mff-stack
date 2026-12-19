@@ -113,7 +113,7 @@ def evaluate(c: Campaign, a: Audit, outcomes: Outcomes, policy: Policy, seal: Cl
         executed = f.executed_ms*NS
         unit = f.quantity*TICK_CENTS[i.root]
         fee = 2*f.fee_cents
-        actual = -2*f.side*f.price_ticks*unit
+        actual_cash = -2*f.side*f.price_ticks*unit
         segments = [b for b in replay.books.get(i.symbol, ())
                     if b.segment.start_ns <= executed < b.segment.end_ns]
         quote_clock = bid = ask = mid = touch = None
@@ -133,7 +133,7 @@ def evaluate(c: Campaign, a: Audit, outcomes: Outcomes, policy: Policy, seal: Cl
                     status = "PREEXECUTION_QUOTE_BENCHMARK"
         if mid is None:
             blockers.add("FILL_BENCHMARK_MISSING")
-        row = FillBenchmark(f.fill_id, i.identity, quote_clock, bid, ask, actual, fee, mid,
+        row = FillBenchmark(f.fill_id, i.identity, quote_clock, bid, ask, actual_cash, fee, mid,
                             touch, status)
         fills.append(row)
         by_intent[i.identity].append(row)

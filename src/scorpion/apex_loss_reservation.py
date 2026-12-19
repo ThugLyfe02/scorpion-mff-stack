@@ -60,6 +60,11 @@ def consume_recovery(path: Path, campaign: Campaign, approval: Claim, reviewer: 
             or recovery.evaluated_ms != witness.evaluated_ms
             or recovery.expires_ms > witness.expires_ms):
         raise ValueError("valid post-loss review required")
+    if admission is not None and (
+        admission.ticket.recovery_sha256 != recovery.report_sha256
+        or admission.ticket.audit_sha256 != recovery.audit_sha256
+    ):
+        raise ValueError("protected gate / recovery report mismatch")
     verify(recovery_claim, reviewer, "apex-post-loss-shadow-review", "ACCOUNT_REVIEWER",
            stable_hash((recovery, witness, dossier, verdict, event)))
     if not recovery.evaluated_ms <= recovery_claim.signed_ms <= event.observed_ms:
