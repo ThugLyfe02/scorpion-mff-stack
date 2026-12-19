@@ -361,8 +361,8 @@ def evaluate(c: Campaign, p: Protocol, seal: Claim, qualification: Qualification
                 oracle_lo, oracle_hi = max(x[0] for x in bounds), max(x[1] for x in bounds)
                 differences = []
                 selected_set = set(chosen)
-                for a in plans:
-                    other = set(a)
+                for portfolio in plans:
+                    other = set(portfolio)
                     pl, ph = _bounds(tuple(sorted(other-selected_set)), lookup, p.clip_cents)
                     ml, mh = _bounds(tuple(sorted(selected_set-other)), lookup, p.clip_cents)
                     differences.append((pl-mh, ph-ml))
