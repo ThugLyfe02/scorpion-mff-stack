@@ -62,9 +62,11 @@ class TestRuntime(IsolatedAsyncioTestCase):
         with TemporaryDirectory() as folder:
             path = Path(folder)
             stop = asyncio.Event()
-            with patch.dict(os.environ, {"SCORPION_OK_AUTHORIZED": "NO"}, clear=True):
-                with self.assertRaises(ValueError):
-                    await capture_forever(path, stop, lambda j: SyntheticReceiver(j, stop, False))
+            with (
+                patch.dict(os.environ, {"SCORPION_OK_AUTHORIZED": "NO"}, clear=True),
+                self.assertRaises(ValueError),
+            ):
+                await capture_forever(path, stop, lambda j: SyntheticReceiver(j, stop, False))
             self.assertFalse((path / "receipts.db").exists())
             with patch.dict(os.environ, ENV, clear=True):
                 await capture_forever(path, stop, lambda j: SyntheticReceiver(j, stop, False))
@@ -83,9 +85,11 @@ class TestRuntime(IsolatedAsyncioTestCase):
                 calls += 1
                 return SyntheticReceiver(journal, stop, True)
 
-            with patch.dict(os.environ, ENV, clear=True):
-                with self.assertRaisesRegex(RuntimeError, "operator review"):
-                    await capture_forever(path, stop, factory)
+            with (
+                patch.dict(os.environ, ENV, clear=True),
+                self.assertRaisesRegex(RuntimeError, "operator review"),
+            ):
+                await capture_forever(path, stop, factory)
             self.assertEqual(calls, 1)
             self.assertEqual(json.loads((path / "health.json").read_text())["phase"], "HALTED")
 
