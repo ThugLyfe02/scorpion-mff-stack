@@ -12,6 +12,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Protocol, Self
 
+from .hive_access_policy import bot_id
 from .hive_sentinel_state import (
     Health,
     RecoveryBudget,
@@ -124,9 +125,10 @@ async def run() -> None:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
+    expected = bot_id(os.environ["SCORPION_OK_BOT_ID"])
     with receiver_lease(directory):
         assert_clean_launch(directory)
-        await capture_forever(directory, stop, OptionsKingReceiver)
+        await capture_forever(directory, stop, lambda j: OptionsKingReceiver(j, expected))
 
 
 if __name__ == "__main__":
