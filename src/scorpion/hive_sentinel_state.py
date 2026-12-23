@@ -119,3 +119,37 @@ def heartbeat_healthy(directory: Path, now: datetime, max_age: timedelta) -> boo
         )
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
         return False
+
+
+def assert_clean_launch(directory: Path) -> None:
+    """Refuse relaunch after an unreviewed fault or missing prior state.
+
+    This is a local crash/permission interlock, not a provider authorization
+    mechanism or a tamper-proof approval record. Caller must hold the lease.
+    """
+    directory = private_directory(directory)
+    heartbeat = directory / "health.json"
+    journal = directory / "receipts.db"
+    if heartbeat.is_symlink():
+        raise ValueError("unsafe prior health state")
+    if not heartbeat.exists():
+        if journal.exists() or journal.is_symlink():
+            raise ValueError("prior journal without health state requires review")
+        return
+    try:
+        if (
+            not heartbeat.is_file() or heartbeat.stat().st_mode & 0o077
+            or heartbeat.stat().st_size > 4096
+        ):
+            raise ValueError("unsafe prior health state")
+        data = json.loads(heartbeat.read_text(encoding="utf-8"))
+        if data["authority"] != "CAPTURE_ONLY" or data["coverage"] != "UNPROVEN":
+            raise ValueError("invalid prior authority or coverage")
+        previous = Health(
+            data["phase"], datetime.fromisoformat(data["observed"]),
+            data["accepted"], data["duplicates"], data["rejected"],
+        )
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        raise ValueError("invalid prior health state requires review") from None
+    if previous.phase != "STOPPED":
+        raise ValueError("unclean or halted prior session requires operator review")
