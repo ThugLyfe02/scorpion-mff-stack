@@ -61,7 +61,10 @@ class TestQualification(TestCase):
         self.assertEqual(regression_ids((failure,)), regression_ids((failure,)))
 
     def test_cli_fails_closed(self) -> None:
-        with patch("scorpion.hive_qualification.run_qualification", return_value={"failed": 1}):
-            with patch("builtins.print"), self.assertRaises(SystemExit) as exc:
-                main()
+        with (
+            patch("scorpion.hive_qualification.run_qualification", return_value={"failed": 1}),
+            patch("builtins.print"),
+            self.assertRaises(SystemExit) as exc,
+        ):
+            main()
         self.assertEqual(exc.exception.code, 1)
