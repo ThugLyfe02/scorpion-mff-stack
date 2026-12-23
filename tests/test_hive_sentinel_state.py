@@ -3,7 +3,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from scorpion.hive_sentinel_state import Health, RecoveryBudget, heartbeat_healthy, receiver_lease
+from scorpion.hive_sentinel_state import (
+    Health,
+    RecoveryBudget,
+    assert_clean_launch,
+    heartbeat_healthy,
+    receiver_lease,
+)
 
 NOW = datetime(2026, 12, 23, 16, tzinfo=UTC)
 
@@ -40,3 +46,26 @@ class TestSentinelState(TestCase):
         self.assertEqual(b.next_delay("disconnect", 1, gap_recorded=True), 4)
         self.assertIsNone(b.next_delay("disconnect", 2, gap_recorded=True))
         self.assertEqual(b.next_delay("disconnect", 61, gap_recorded=True), 2)
+
+
+    def test_clean_launch_rejects_halted_and_incomplete_sessions(self) -> None:
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            assert_clean_launch(path)
+            for phase in ("HALTED", "STARTING", "CAPTURING", "RECOVERING"):
+                Health(phase, NOW, 1, 0, 0).write(path)
+                with self.assertRaisesRegex(ValueError, "operator review"):
+                    assert_clean_launch(path)
+            Health("STOPPED", NOW, 1, 0, 0).write(path)
+            assert_clean_launch(path)
+
+    def test_clean_launch_rejects_missing_or_tampered_state(self) -> None:
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            (path / "receipts.db").touch(mode=0o600)
+            with self.assertRaisesRegex(ValueError, "prior journal"):
+                assert_clean_launch(path)
+            Health("STOPPED", NOW, 1, 0, 0).write(path)
+            (path / "health.json").write_text('{"phase":"STOPPED"}')
+            with self.assertRaisesRegex(ValueError, "invalid prior health"):
+                assert_clean_launch(path)
