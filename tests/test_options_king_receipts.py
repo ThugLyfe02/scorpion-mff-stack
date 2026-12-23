@@ -3,6 +3,7 @@ import hmac
 import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -73,14 +74,14 @@ class TestCaptureJournal(TestCase):
     def test_no_execution_tables(self) -> None:
         with TemporaryDirectory() as folder:
             journal = CaptureJournal(Path(folder) / "capture.db", SCOPE, "synthetic")
-            with sqlite3.connect(journal.path) as db:
+            with closing(sqlite3.connect(journal.path)) as db, db:
                 names = {row[0] for row in db.execute("SELECT name FROM sqlite_master")}
             self.assertFalse(names & {"proposed_effects", "approvals", "signal_events"})
 
     def test_transaction_failure_does_not_leave_partial_receipt(self) -> None:
         with TemporaryDirectory() as folder:
             journal = CaptureJournal(Path(folder) / "capture.db", SCOPE, "synthetic")
-            with sqlite3.connect(journal.path) as db:
+            with closing(sqlite3.connect(journal.path)) as db, db:
                 db.execute(
                     "CREATE TRIGGER reject_receipt BEFORE INSERT ON raw_receipt_order "
                     "BEGIN SELECT RAISE(ABORT, 'synthetic fault'); END"
@@ -89,7 +90,7 @@ class TestCaptureJournal(TestCase):
                 journal.capture(raw())
             self.assertEqual(journal.status()["receipts"], 0)
             self.assertEqual(journal.status()["integrity"], "COUNTS_MATCH")
-            with sqlite3.connect(journal.path) as db:
+            with closing(sqlite3.connect(journal.path)) as db, db:
                 db.execute("DROP TRIGGER reject_receipt")
             self.assertEqual(journal.capture(raw()), "CAPTURED")
 
