@@ -11,15 +11,18 @@ import discord
 
 from .config import CHANNELS, GUILD_ID
 from .domain import RawDiscordMessage
+from .hive_access_policy import bot_id
+from .hive_discord_access import observe
 from .ingest.discord import DiscordSignalClient
 from .options_king_campaign import CaptureScope
 from .options_king_receipts import CaptureJournal
 
 
 class OptionsKingReceiver(DiscordSignalClient):
-    def __init__(self, journal: CaptureJournal) -> None:
+    def __init__(self, journal: CaptureJournal, expected_bot_id: int) -> None:
         super().__init__(self.persist)
         self.journal = journal
+        self.expected_bot_id = expected_bot_id
         self._lock = asyncio.Lock()
         self.ready_for_capture = False
         self.failed = False
@@ -55,19 +58,28 @@ class OptionsKingReceiver(DiscordSignalClient):
         finally:
             await self.close()
 
-    async def on_ready(self) -> None:
-        guild = self.get_guild(int(GUILD_ID))
-        channel = guild.get_channel(int(CHANNELS["options-king"])) if guild else None
-        if (
-            self.failed
-            or not isinstance(channel, discord.TextChannel)
-            or guild is None
-            or guild.me is None
-            or not channel.permissions_for(guild.me).view_channel
-        ):
+    async def verify_access(self) -> bool:
+        if self.failed or observe(self, self.expected_bot_id) != "SCOPE_OBSERVED":
             await self._fail("permission_missing")
-            return
-        self.ready_for_capture = True
+            return False
+        return True
+
+    async def on_ready(self) -> None:
+        self.ready_for_capture = await self.verify_access()
+
+    async def on_guild_channel_update(
+        self, before: discord.abc.GuildChannel, after: discord.abc.GuildChannel,
+    ) -> None:
+        if self.ready_for_capture and str(after.guild.id) == GUILD_ID:
+            await self.verify_access()
+
+    async def on_guild_role_update(self, before: discord.Role, after: discord.Role) -> None:
+        if self.ready_for_capture and str(after.guild.id) == GUILD_ID:
+            await self.verify_access()
+
+    async def on_guild_remove(self, guild: discord.Guild) -> None:
+        if self.ready_for_capture and str(guild.id) == GUILD_ID:
+            await self._fail("permission_missing")
 
     async def on_disconnect(self) -> None:
         if self.ready_for_capture:
@@ -81,6 +93,7 @@ class OptionsKingReceiver(DiscordSignalClient):
             and str(message.guild.id) == GUILD_ID
             and str(message.channel.id) == CHANNELS["options-king"]
             and str(message.author.id) in self.journal.scope.allowed_authors
+            and await self.verify_access()
         ):
             await super()._emit(message)
 
@@ -124,7 +137,7 @@ async def run() -> None:
         CaptureScope(authors, timedelta(seconds=lag)),
         os.environ["SCORPION_OK_APPROVAL_REF"],
     )
-    client = OptionsKingReceiver(journal)
+    client = OptionsKingReceiver(journal, bot_id(os.environ["SCORPION_OK_BOT_ID"]))
     try:
         async with client:
             await client.start(token, reconnect=False)
