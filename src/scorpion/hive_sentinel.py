@@ -12,7 +12,13 @@ from pathlib import Path
 from types import TracebackType
 from typing import Protocol, Self
 
-from .hive_sentinel_state import Health, RecoveryBudget, private_directory, receiver_lease
+from .hive_sentinel_state import (
+    Health,
+    RecoveryBudget,
+    assert_clean_launch,
+    private_directory,
+    receiver_lease,
+)
 from .options_king_campaign import CaptureScope
 from .options_king_receipts import CaptureJournal
 
@@ -119,6 +125,7 @@ async def run() -> None:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     with receiver_lease(directory):
+        assert_clean_launch(directory)
         await capture_forever(directory, stop, OptionsKingReceiver)
 
 
