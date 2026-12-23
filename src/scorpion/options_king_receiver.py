@@ -23,6 +23,8 @@ class OptionsKingReceiver(DiscordSignalClient):
         self._lock = asyncio.Lock()
         self.ready_for_capture = False
         self.failed = False
+        self.failure_reason: str | None = None
+        self.failure_gap_recorded = False
         self.accepted = 0
         self.rejected = 0
         self.duplicates = 0
@@ -44,10 +46,12 @@ class OptionsKingReceiver(DiscordSignalClient):
         if self.failed:
             return
         self.failed = True
+        self.failure_reason = reason
         self.ready_for_capture = False
         try:
             async with self._lock:
                 await asyncio.to_thread(self.journal.gap, reason)
+                self.failure_gap_recorded = True
         finally:
             await self.close()
 
