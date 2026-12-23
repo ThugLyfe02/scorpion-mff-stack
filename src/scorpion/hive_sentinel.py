@@ -6,6 +6,7 @@ import os
 import signal
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import TracebackType
@@ -71,10 +72,8 @@ async def capture_forever(
                         publish("CAPTURING" if client.ready_for_capture else "STARTING", client)
                         if not client.ready_for_capture and time.monotonic() - started > 45:
                             raise RuntimeError("readiness timed out")
-                        try:
+                        with suppress(TimeoutError):
                             await asyncio.wait_for(stop.wait(), timeout=2.0)
-                        except TimeoutError:
-                            pass
                     if stop.is_set():
                         client.ready_for_capture = False
                         await client.close()
@@ -103,10 +102,8 @@ async def capture_forever(
             if delay is None:
                 raise RuntimeError("capture requires operator review")
             publish("RECOVERING")
-            try:
+            with suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=delay)
-            except TimeoutError:
-                pass
         publish("STOPPED")
     except Exception:
         publish("HALTED")
