@@ -28,9 +28,9 @@ class Receiver(Protocol):
     async def __aenter__(self) -> Self: ...
     async def __aexit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None,
-        tb: TracebackType | None,
+        tb: TracebackType | None, /,
     ) -> None: ...
-    async def start(self, token: str, *, reconnect: bool) -> None: ...
+    async def start(self, token: str, /, *, reconnect: bool) -> None: ...
     async def close(self) -> None: ...
 
 
@@ -127,4 +127,4 @@ if __name__ == "__main__":
     try:
         asyncio.run(run())
     except Exception:
-        raise SystemExit("HIVE Sentinel halted; review configuration and private health")
+        raise SystemExit("HIVE Sentinel halted; review configuration and private health") from None
