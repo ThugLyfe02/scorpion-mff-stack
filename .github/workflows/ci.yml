@@ -28,6 +28,10 @@ jobs:
       - run: ruff check src tests
       - run: mypy src/scorpion
       - run: pytest
+      - name: Run isolated HIVE canary without credentials
+        run: python -m scorpion.hive_canary > hive-canary-report.json
+      - name: Run unified synthetic HIVE qualification
+        run: python -m scorpion.hive_qualification > hive-qualification-report.json
       - name: Rehearse paper failure invariants offline
         run: python -m scorpion paper-runtime-lab --out paper-runtime-lab-report.json
       - name: Rehearse Aegis validator and combined-fault invariants
@@ -58,6 +62,8 @@ jobs:
         with:
           name: paper-runtime-lab-${{ matrix.python-version }}-${{ github.run_attempt }}
           path: |
+            hive-canary-report.json
+            hive-qualification-report.json
             paper-runtime-lab-report.json
             aegis-mirage-report.json
             aegis-foundry-report.json

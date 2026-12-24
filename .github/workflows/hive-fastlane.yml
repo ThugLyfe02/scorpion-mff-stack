@@ -1,0 +1,68 @@
+name: hive-fastlane
+
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hive-fastlane-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  synthetic-qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PYTHONPATH: src:tests
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Run core offline regressions
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest -v \
+            test_hive_paper_audit \
+            test_hive_counterfactual \
+            test_hive_qualification \
+            test_hive_offline_review \
+            test_hive_replay_matrix \
+            test_hive_release_review \
+            test_hive_research_review 2>&1 | tee hive-fastlane-tests.log
+      - name: Generate deterministic synthetic evidence
+        if: always()
+        run: python -m scorpion.hive_qualification > hive-fastlane-report.json
+      - name: Run bounded generated lifecycle matrix
+        if: always()
+        run: python -m scorpion.hive_replay_matrix > hive-replay-matrix.json
+      - name: Generate review-only qualification manifest
+        if: always()
+        env:
+          REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python -m scorpion.hive_release_review --revision "$REVIEW_REVISION" > hive-release-review.json
+      - name: Generate offline research and exposure review
+        if: always()
+        run: python -m scorpion.hive_research_review > hive-research-review.json
+      - name: Preserve diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: hive-fastlane-${{ github.run_attempt }}
+          path: |
+            hive-fastlane-tests.log
+            hive-fastlane-report.json
+            hive-replay-matrix.json
+            hive-release-review.json
+            hive-research-review.json
+          if-no-files-found: warn
+          retention-days: 30

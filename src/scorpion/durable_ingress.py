@@ -1,3 +1,4 @@
+from contextlib import closing
 from datetime import datetime
 from typing import Protocol
 
@@ -53,7 +54,7 @@ def append_raw_with_receipt(path: object, raw: DurableRawMessage) -> bool:
     import sqlite3
 
     now = raw.received_ts_utc.isoformat()
-    with sqlite3.connect(str(path), timeout=5.0, isolation_level=None) as db:
+    with closing(sqlite3.connect(str(path), timeout=5.0, isolation_level=None)) as db:
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA busy_timeout=5000")
         db.execute("PRAGMA synchronous=FULL")
@@ -97,3 +98,4 @@ def append_raw_with_receipt(path: object, raw: DurableRawMessage) -> bool:
             db.execute("ROLLBACK")
             raise
     return cursor.rowcount == 1
+
