@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: rsi-shadow-${{ github.ref }}
   cancel-in-progress: false
@@ -23,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ThugLyfe02/rsi
-          ref: 30f4ad1ead8d05415abbb010f06e7be8f49f24be
+          ref: dfbc5c43a1cb0564c6eff1e89b26304bc57be8d0
           path: lab
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -36,6 +37,10 @@ jobs:
           python lab/scorpion_shadow.py source HEAD mff evidence/tree.json
       - name: Replay recorded alert fields without execution
         run: python lab/scorpion_alerts.py source evidence/alerts.json
+      - name: Resume verified evidence and update daily trends
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python lab/scorpion_trend.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
