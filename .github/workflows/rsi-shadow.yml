@@ -24,13 +24,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ThugLyfe02/rsi
-          ref: 0ecb0965b63243e9e3eb6379a1e71ecc92e64e6b
+          ref: f17c79bc1ed23ea5106f9f66be224e8362cd073b
           path: lab
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: python -m pip install -r lab/requirements.txt
+      - name: Verify private replay, transfer and one-use custody on synthetic journals
+        working-directory: lab
+        run: python -m unittest test_arena -v
       - name: Compare incremental and full manifests
         run: |
           mkdir evidence
