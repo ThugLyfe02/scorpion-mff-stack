@@ -1,0 +1,45 @@
+name: RSI shadow
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '30 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rsi-shadow-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  shadow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: ThugLyfe02/rsi
+          ref: 30f4ad1ead8d05415abbb010f06e7be8f49f24be
+          path: lab
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r lab/requirements.txt
+      - name: Compare incremental and full manifests
+        run: |
+          mkdir evidence
+          python lab/scorpion_shadow.py source HEAD mff evidence/tree.json
+      - name: Replay recorded alert fields without execution
+        run: python lab/scorpion_alerts.py source evidence/alerts.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rsi-shadow-evidence
+          path: evidence/*.json
+          if-no-files-found: error
+          retention-days: 90
