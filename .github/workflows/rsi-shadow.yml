@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ThugLyfe02/rsi
-          ref: 8dde66f2636e8cc0b7a2243b10e8a21ec0a903b3
+          ref: 0ecb0965b63243e9e3eb6379a1e71ecc92e64e6b
           path: lab
           persist-credentials: false
       - uses: actions/setup-python@v5
