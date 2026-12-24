@@ -35,10 +35,14 @@ jobs:
             test_hive_paper_audit \
             test_hive_counterfactual \
             test_hive_qualification \
-            test_hive_offline_review 2>&1 | tee hive-fastlane-tests.log
+            test_hive_offline_review \
+            test_hive_replay_matrix 2>&1 | tee hive-fastlane-tests.log
       - name: Generate deterministic synthetic evidence
         if: always()
         run: python -m scorpion.hive_qualification > hive-fastlane-report.json
+      - name: Run bounded generated lifecycle matrix
+        if: always()
+        run: python -m scorpion.hive_replay_matrix > hive-replay-matrix.json
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -47,5 +51,6 @@ jobs:
           path: |
             hive-fastlane-tests.log
             hive-fastlane-report.json
+            hive-replay-matrix.json
           if-no-files-found: warn
           retention-days: 30
