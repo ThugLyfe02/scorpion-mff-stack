@@ -10,8 +10,24 @@ from .options_paper_history import zero_fill_history
 from .options_paper_probe import OptionsPaperProbe, PaperProbeError
 from .paper_artifact_io import publish_private_artifact
 from .paper_storage_safety import paper_storage_runtime
-from .paper_trade_updates import Connector, _paper_socket, decode_stream_frame
+from .paper_trade_updates import Connector, _paper_socket, _Socket, decode_stream_frame
 from .provenance import canonical_json
+
+
+async def authenticate_options_socket(probe: OptionsPaperProbe, socket: _Socket) -> None:
+    """Validate exact authorization and subscription responses."""
+    await socket.send_json({"action": "auth", "key": probe._key, "secret": probe._secret})
+    reply = decode_stream_frame(await socket.receive(timeout=5))
+    data = reply["data"]
+    if (reply["stream"] != "authorization" or not isinstance(data, dict)
+            or data.get("status") != "authorized" or data.get("action") != "authenticate"):
+        raise PaperProbeError("stream authentication refused")
+    await socket.send_json({"action": "listen", "data": {"streams": ["trade_updates"]}})
+    reply = decode_stream_frame(await socket.receive(timeout=5))
+    data = reply["data"]
+    if (reply["stream"] != "listening" or not isinstance(data, dict)
+            or data.get("streams") != ["trade_updates"]):
+        raise PaperProbeError("stream subscription refused")
 
 
 async def stream_subscription(
@@ -19,18 +35,7 @@ async def stream_subscription(
 ) -> None:
     """Authenticate, confirm subscription, then close. Never submit or consume orders."""
     async with asyncio.timeout(12), connector() as socket:
-        await socket.send_json({"action": "auth", "key": probe._key, "secret": probe._secret})
-        reply = decode_stream_frame(await socket.receive(timeout=5))
-        data = reply["data"]
-        if (reply["stream"] != "authorization" or not isinstance(data, dict)
-                or data.get("status") != "authorized" or data.get("action") != "authenticate"):
-            raise PaperProbeError("stream authentication refused")
-        await socket.send_json({"action": "listen", "data": {"streams": ["trade_updates"]}})
-        reply = decode_stream_frame(await socket.receive(timeout=5))
-        data = reply["data"]
-        if (reply["stream"] != "listening" or not isinstance(data, dict)
-                or data.get("streams") != ["trade_updates"]):
-            raise PaperProbeError("stream subscription refused")
+        await authenticate_options_socket(probe, socket)
 
 
 async def opening_preflight(

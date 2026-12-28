@@ -16,10 +16,14 @@ dependencies = [
 databento = [
   "databento>=0.60",
 ]
+private-mcp = [
+  "mcp>=1.20,<2",
+]
 paper-evidence = [
   "cryptography>=44,<50",
 ]
 dev = [
+  "mcp>=1.20,<2",
   "cryptography>=44,<50",
   "pytest>=8.3,<9",
   "pytest-asyncio>=0.24,<1",
