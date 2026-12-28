@@ -30,7 +30,13 @@ _DOMAIN = b"scorpion.institutional-evidence.v1\x00"
 _MAX_REPORTS = 256
 _MAX_BYTES = 4 << 20
 _MAX_VAULT = 2 << 20
-_KINDS = frozenset({"HIVE_SYNTHETIC", "PAPER_RUNTIME_SYNTHETIC", "HOST_READINESS"})
+_MARKET_KINDS = {
+    "MARKET_STUDY_SYNTHETIC": "SYNTHETIC",
+    "MARKET_STUDY_DECLARED_HISTORICAL": "DECLARED_HISTORICAL",
+    "MARKET_STUDY_DECLARED_PROSPECTIVE": "DECLARED_PROSPECTIVE",
+}
+_KINDS = frozenset({"HIVE_SYNTHETIC", "PAPER_RUNTIME_SYNTHETIC", "HOST_READINESS",
+                    *_MARKET_KINDS})
 _AUTHORITY = "DILIGENCE_ONLY"
 _HOST_CHECKS = frozenset({
     "broker_account", "broker_clock", "broker_stream", "flat_positions",
@@ -207,6 +213,26 @@ def project(kind: str, report: dict[str, Any]) -> dict[str, object]:
                 or report.get("blockers") != sorted(k for k, v in rows.items() if not v)):
             raise ValueError("host aggregate mismatch")
         stage = "READ_ONLY_PROVIDER_DIAGNOSTIC"
+    elif kind in _MARKET_KINDS:
+        # Lazy import because the research pipeline reuses the private file reader.
+        from .market_intelligence_assets import verify_report
+
+        verify_report(report)
+        if report.get("data_class") != _MARKET_KINDS[kind]:
+            raise ValueError("market source classification mismatch")
+        rows = report["memory"]
+        known = 0
+        for row in rows:
+            mark = row["baseline"]
+            if mark["status"] == "QUOTE_MARK_ONLY":
+                if type(mark["mark_bps"]) is not int or type(mark["mark_micro"]) is not int:
+                    raise ValueError("market mark missing")
+                known += 1
+            elif mark["mark_bps"] is not None or mark["mark_micro"] is not None:
+                raise ValueError("unknown market mark contradiction")
+        return {"kind": kind, "stage": "QUOTE_MARK_COVERAGE_ONLY",
+                "known": known, "total": len(rows),
+                "status": "ALL_MARKS_KNOWN" if known == len(rows) else "MARKS_INCOMPLETE"}
     else:
         raise ValueError("unsupported evidence class")
     return {"kind": kind, "stage": stage, "passed": passed, "total": total,
@@ -216,9 +242,19 @@ def project(kind: str, report: dict[str, Any]) -> dict[str, object]:
 def _public_claim(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError("claim object required")
-    _fields(value, {"kind", "stage", "passed", "total", "status", "source_commitment"})
-    if not isinstance(value["kind"], str) or value["kind"] not in _KINDS:
+    if not isinstance(value.get("kind"), str) or value["kind"] not in _KINDS:
         raise ValueError("invalid claim class")
+    if value["kind"] in _MARKET_KINDS:
+        _fields(value, {"kind", "stage", "known", "total", "status", "source_commitment"})
+        total = _count(value["total"], minimum=1, maximum=2000)
+        known = _count(value["known"], maximum=total)
+        if value["stage"] != "QUOTE_MARK_COVERAGE_ONLY" or value["status"] != (
+            "ALL_MARKS_KNOWN" if known == total else "MARKS_INCOMPLETE"
+        ):
+            raise ValueError("market claim status mismatch")
+        _hex(value["source_commitment"], 32)
+        return value
+    _fields(value, {"kind", "stage", "passed", "total", "status", "source_commitment"})
     stage = "READ_ONLY_PROVIDER_DIAGNOSTIC" if value["kind"] == "HOST_READINESS" else "SYNTHETIC_ONLY"
     total = _count(value["total"], minimum=1)
     passed = _count(value["passed"], maximum=total)
