@@ -10,7 +10,7 @@ from typing import Any
 from .paper_artifact_io import publish_private_artifact
 from .paper_release_checks import exact_revision, numeric, object_json, read_pinned
 from .provenance import canonical_json
-from .session_calendar import session_hours
+from .session_calendar import CalendarNotCovered, session_hours
 
 
 def campaign_progress(
@@ -43,10 +43,10 @@ def campaign_progress(
         raise ValueError("campaign time scope")
     roster = {}
     for offset in range((end-start).days+1):
-        day = start + timedelta(days=offset)
-        hours = session_hours(day)
+        session_day = start + timedelta(days=offset)
+        hours = session_hours(session_day)
         if hours:
-            roster[day.isoformat()] = hours
+            roster[session_day.isoformat()] = hours
     if not 20 <= len(roster) <= 253 or registered >= next(iter(roster.values()))[0]:
         raise ValueError("campaign requires prospective 20-session minimum")
     pins = receipts["sessions"]
@@ -85,7 +85,10 @@ def campaign_progress(
             if value in used:
                 raise ValueError("campaign source replay")
             used.add(value)
-        status = report.get("status")
+        report_status = report.get("status")
+        if not isinstance(report_status, str):
+            raise ValueError("campaign invalid closeout status")
+        status = report_status
         actual_blockers = report.get("blockers")
         buys = numeric(report.get("buy_quantity"))
         sells = numeric(report.get("sell_quantity"))
@@ -137,7 +140,7 @@ def main() -> int:
             index_pin=args.index_pin, evidence_dir=args.evidence_dir, as_of=datetime.now(UTC),
         )
         publish_private_artifact(args.out, canonical_json(result).encode())
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, CalendarNotCovered):
         print('{"status":"BLOCKED","reason":"invalid_or_missing_evidence","authorizes_orders":false}')
         return 1
     print(canonical_json(result))
