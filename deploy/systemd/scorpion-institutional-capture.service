@@ -1,0 +1,30 @@
+[Unit]
+Description=Scorpion bounded normalized capture admission (offline, supervisor checkpoint)
+
+[Service]
+Type=oneshot
+User=scorpion-capture
+Group=scorpion-capture
+UMask=0077
+StateDirectory=scorpion-institutional-capture
+StateDirectoryMode=0700
+LoadCredential=policy:/etc/scorpion/capture/policy
+LoadCredential=policy-pin:/etc/scorpion/capture/policy-pin
+LoadCredential=external-head:/etc/scorpion/capture/external-head
+ExecStart=/opt/scorpion/venv/bin/python -I -m scorpion.institutional_capture_worker
+TimeoutStartSec=120
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+LockPersonality=yes
+RestrictSUIDSGID=yes
+MemoryMax=768M
+TasksMax=16
