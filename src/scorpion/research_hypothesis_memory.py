@@ -748,7 +748,7 @@ def _verify_hypothesis_memory_connection(
         if (
             int(row["alpha_units"]) <= 0
             or not _approval_record_valid(row)
-            or row["study_kind"] not in ("COHORT", "PAIRED_ENTRY_TRIAL")
+            or row["study_kind"] not in ("COHORT", "PAIRED_ENTRY_TRIAL", "PAIRED_ECONOMIC_TRIAL")
             or any(not _is_digest(row[key]) for key in (
                 "study_sha256", "root_sha256", "approval_sha256", "previous_chain_hash",
             ))
@@ -992,7 +992,7 @@ def _reserve_prospective_study(
     if not all(_is_digest(v) for v in (study_sha256, root_sha256, approval_sha256)):
         raise ValueError("invalid prospective identity")
     if (
-        not family_id or study_kind not in ("COHORT", "PAIRED_ENTRY_TRIAL")
+        not family_id or study_kind not in ("COHORT", "PAIRED_ENTRY_TRIAL", "PAIRED_ECONOMIC_TRIAL")
         or type(alpha_units) is not int or not 0 < alpha_units <= _PROSPECTIVE_BUDGET_UNITS
         or not sessions or tuple(sorted(set(sessions))) != sessions
         or now.tzinfo is None or now.utcoffset() is None

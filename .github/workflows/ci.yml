@@ -30,6 +30,24 @@ jobs:
       - run: pytest
       - name: Rehearse paper failure invariants offline
         run: python -m scorpion paper-runtime-lab --out paper-runtime-lab-report.json
+      - name: Rehearse Aegis validator and combined-fault invariants
+        run: |
+          python -m scorpion aegis-mirage --out aegis-mirage-report.json
+          python -m scorpion aegis-foundry --out aegis-foundry-report.json
+      - name: Rehearse institutional research controls
+        run: python -m scorpion aegis-institutional-lab --out aegis-institutional-report.json
+      - name: Challenge institutional reward and evidence integrity
+        run: python -m scorpion aegis-nemesis --out aegis-nemesis-report.json
+      - name: Screen ten thousand strategies offline
+        run: python -m scorpion aegis-arena-screen --out aegis-screen-report.json
+      - name: Measure matched deterministic processing under Arena pressure
+        run: python -m scorpion aegis-hyperion --out aegis-hyperion-report.json
+      - name: Measure exact decision compression offline
+        run: python -m scorpion aegis-compression-lab --out aegis-compression-report.json
+      - name: Measure compression across favorable and unfavorable workloads
+        run: python -m scorpion aegis-compression-atlas --out aegis-atlas-report.json
+      - name: Measure adaptive research dispatch and Python allocation peaks
+        run: python -m scorpion aegis-dispatch-lab --out aegis-dispatch-report.json
       - name: Measure strict paper capture on CI filesystem (synthetic)
         run: |
           python -m scorpion paper-capture-benchmark --samples 2048 --batch 64
@@ -39,6 +57,16 @@ jobs:
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: paper-runtime-lab-${{ matrix.python-version }}-${{ github.run_attempt }}
-          path: paper-runtime-lab-report.json
+          path: |
+            paper-runtime-lab-report.json
+            aegis-mirage-report.json
+            aegis-foundry-report.json
+            aegis-compression-report.json
+            aegis-atlas-report.json
+            aegis-dispatch-report.json
+            aegis-institutional-report.json
+            aegis-nemesis-report.json
+            aegis-screen-report.json
+            aegis-hyperion-report.json
           if-no-files-found: ignore
           retention-days: 30
