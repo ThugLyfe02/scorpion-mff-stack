@@ -13,6 +13,7 @@ from .options_paper_execution import (
     DispatchPermit,
     OptionsPaperExecution,
 )
+from .options_paper_history import HistoryApproval
 from .options_paper_ledger import OptionPaperLedger
 from .options_paper_probe import ORIGIN, _pairs, _reject_constant
 from .paper_artifact_io import publish_private_artifact
@@ -25,13 +26,17 @@ def _existing_private(path: Path) -> None:
         raise ValueError("existing private regular file required")
 
 
-def load_permit(path: Path) -> DispatchPermit:
+def _private_json(path: Path) -> object:
     _existing_private(path)
     with path.open("rb") as handle:
         raw = handle.read(16_385)
     if len(raw) > 16_384:
         raise ValueError("permit exceeds byte bound")
-    data = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_reject_constant)
+    return json.loads(raw, object_pairs_hook=_pairs, parse_constant=_reject_constant)
+
+
+def load_permit(path: Path) -> DispatchPermit:
+    data = _private_json(path)
     fields = {
         "schema", "authority", "origin", "account", "client_id", "operation",
         "book_sha256", "safety_sha256", "issued_at", "expires_at", "signature",
@@ -49,9 +54,27 @@ def load_permit(path: Path) -> DispatchPermit:
     )
 
 
+def load_history_approval(path: Path) -> HistoryApproval:
+    data = _private_json(path)
+    fields = {"schema", "authority", "account", "history_sha256", "count",
+              "reviewed_at", "signature"}
+    if (not isinstance(data, dict) or data.keys() != fields
+            or type(data["count"]) is not int
+            or any(not isinstance(data[k], str) for k in fields - {"count"})
+            or data["schema"] != "scorpion.options-opening-history.v1"
+            or data["authority"] != "PAPER_OPENING_ZERO_FILL_ONLY"):
+        raise ValueError("invalid opening history approval schema")
+    return HistoryApproval(
+        data["account"], data["history_sha256"], data["count"],
+        datetime.fromisoformat(data["reviewed_at"]), bytes.fromhex(data["signature"]),
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("review-view", "dispatch", "reconcile"))
+    parser.add_argument(
+        "operation", choices=("review-view", "admit-history", "dispatch", "reconcile"),
+    )
     parser.add_argument("--ledger", type=Path, required=True)
     parser.add_argument("--account-pin", required=True)
     parser.add_argument("--portfolio-cap-cents", required=True, type=int)
@@ -79,6 +102,7 @@ def main() -> int:
                 "schema": "scorpion.options-paper-review-view.v1",
                 "account": ledger.account, "book_sha256": digest, "orders": rows,
                 "safety_sha256": stable_hash(safety), "safety_state": safety,
+                "opening_history_pin": ledger.history_pin(),
                 "authorizes_orders": False,
             }).encode())
             print('{"status":"REVIEW_VIEW_WRITTEN","authorizes_orders":false}')
@@ -88,7 +112,12 @@ def main() -> int:
         execution = OptionsPaperExecution(
             ledger, bytes.fromhex(args.reviewer_public_key), latch=latch,
         )
-        if args.operation == "dispatch":
+        if args.operation == "admit-history":
+            if args.permit is None:
+                raise ValueError("signed history approval required")
+            execution.admit_opening_history(load_history_approval(args.permit))
+            print('{"status":"OPENING_HISTORY_PINNED","authorizes_orders":false}')
+        elif args.operation == "dispatch":
             if args.permit is None:
                 raise ValueError("signed permit required")
             execution.dispatch(load_permit(args.permit))

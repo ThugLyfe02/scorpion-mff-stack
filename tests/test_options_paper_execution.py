@@ -17,6 +17,7 @@ from scorpion.options_paper_execution import (
     DispatchPermit,
     OptionsPaperExecution,
 )
+from scorpion.options_paper_history import HistoryApproval, zero_fill_history
 from scorpion.options_paper_ledger import Intent, OptionPaperLedger
 from scorpion.options_paper_probe import ORIGIN, PaperProbeError
 from scorpion.provenance import canonical_json, stable_hash
@@ -273,3 +274,46 @@ class TestOptionsExecution(TestCase):
         with self.assertRaises(PaperProbeError):
             self.execution.dispatch(permit)
         self.assertEqual(self.mutations, [])
+
+    def legacy_order(self) -> dict[str, object]:
+        return dict(self.order("canceled"), id="00000000-0000-4000-8000-000000000002",
+                    client_order_id="previous-canceled-order")
+
+    def history_approval(self) -> HistoryApproval:
+        digest, count = zero_fill_history(self.orders)
+        approval = HistoryApproval("fixture", digest, count, NOW, b"")
+        return replace(approval, signature=self.key.sign(canonical_json(approval.payload()).encode()))
+
+    def test_signed_zero_fill_opening_history_is_immutable(self) -> None:
+        self.orders = [self.legacy_order()]
+        with self.assertRaises(PaperProbeError):
+            self.execution.dispatch(self.permit())
+        approval = self.history_approval()
+        with self.assertRaises(PaperProbeError):
+            self.execution.admit_opening_history(replace(approval, signature=b"x" * 64))
+        self.execution.admit_opening_history(approval)
+        self.assertEqual(self.ledger.history_pin(), (approval.history_sha256, 1))
+        self.orders[0]["limit_price"] = "1.01"
+        with self.assertRaises(PaperProbeError):
+            self.execution.dispatch(self.permit())
+        self.orders = [self.legacy_order()]
+        self.execution.dispatch(self.permit())
+        self.assertEqual(len(self.mutations), 1)
+        with self.assertRaises(ValueError):
+            self.ledger.pin_opening_history("c" * 64, 1)
+
+    def test_partial_legacy_or_working_order_is_never_eligible(self) -> None:
+        self.orders = [dict(self.legacy_order(), filled_qty="1")]
+        with self.assertRaises(PaperProbeError):
+            self.history_approval()
+        self.orders = [dict(self.legacy_order(), status="new")]
+        with self.assertRaises(PaperProbeError):
+            self.history_approval()
+
+    def test_opening_history_approval_does_not_override_positions(self) -> None:
+        self.orders = [self.legacy_order()]
+        self.positions = [{"asset_class": "us_option", "side": "long",
+                           "symbol": SYMBOL, "qty": "1"}]
+        with self.assertRaises(PaperProbeError):
+            self.execution.admit_opening_history(self.history_approval())
+        self.assertEqual(self.ledger.history_pin()[1], 0)

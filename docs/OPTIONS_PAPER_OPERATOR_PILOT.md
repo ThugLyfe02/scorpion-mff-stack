@@ -22,8 +22,9 @@ umask 077. Do not enable the equity session's service or timer for this pilot.
 
 The preflight reads the account, complete bounded order history, open orders,
 positions and exchange clock, and authenticates/subscribes/unsubscribes by
-closing the read-only trade-update socket. It requires an opening-flat,
-unused exclusive account; prior orders are a deliberate blocker. It emits
+closing the read-only trade-update socket. It requires an opening-flat exclusive account. Unreviewed prior orders are a
+deliberate blocker; only an independently signed terminal zero-fill baseline
+may be admitted before the first dispatch. It emits
 only booleans, time, SQLite version and blocker names, never broker responses,
 account ID or credentials. No order is possible through this command.
 
@@ -36,6 +37,35 @@ A separate operator must authenticate each proposal and arm the distinct
 `options-king-paper-exec` NoTradeSafetyLatch after approval. The worker has
 only the operator's independently provisioned Ed25519 PUBLIC key; the signing
 key must never be installed on the trading worker.
+
+## Existing account with prior canceled zero-fill orders
+
+The read-only opening preflight may emit a `zero_fill_history_candidate` with
+the digest and count of complete raw terminal zero-fill history. It is a
+proposal only and never changes the account or grants permission. Retrieve
+the original broker evidence independently; the operator must confirm the
+account's full activity, cash, inventory, ownership and exclusive custody.
+An old order with a fill, working state, changed provider fields, or missing
+history cannot be admitted by this mechanism.
+
+The independent reviewer signs canonical JSON with fields `schema`
+(`scorpion.options-opening-history.v1`), `authority`
+(`PAPER_OPENING_ZERO_FILL_ONLY`), `account`, `history_sha256`, integer
+`count`, and aware UTC `reviewed_at`. Append the hex Ed25519 signature in
+`signature`. Retain the original signed document separately and install
+only the signed approval and reviewer public key on the worker. Then run:
+
+    python -m scorpion.options_paper_operator admit-history \
+      --ledger /private/options.db --latch /private/options-latch.db \
+      --account-pin ACCOUNT_ID --portfolio-cap-cents APPROVED_CAP \
+      --reviewer-public-key OPERATOR_PUBLIC_KEY_HEX --permit /private/history-approval.json
+
+The command checks the signature and account, reads all legacy orders, open
+orders and positions twice, and immutably pins the exact raw-history digest
+and count before the first dispatch or observed broker order. The baseline is
+part of every subsequent signed ledger commitment. It cannot exempt a new
+foreign order, even if that order is later canceled. It cannot be changed
+after dispatch and never authorizes execution or clears the safety latch.
 
 ## Independent per-order authorization
 
@@ -81,7 +111,8 @@ orders are possible. No bracket, multi-leg, market order, short position or
 automatic flatten scheduling is introduced here.
 
 The complete account-order history is intentionally bounded below 500 orders.
-The presence of a foreign order, missing recorded order, extra position,
+The only exception is the immutable signed opening zero-fill baseline. The
+presence of a foreign order, missing recorded order, extra position,
 fractional holding, account drift or unknown outcome refuses further dispatch.
 The account must be dedicated; API calls are not an atomic broker snapshot.
 No external writer may place orders concurrently.

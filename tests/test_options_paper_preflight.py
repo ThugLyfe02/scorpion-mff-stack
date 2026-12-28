@@ -112,3 +112,23 @@ class TestOptionsPreflight(IsolatedAsyncioTestCase):
         self.assertEqual(report["blockers"], ["account_admission_failed"])
         self.assertFalse(self.closed)
         self.assertEqual(self.socket.sent, [])
+
+    async def test_legacy_zero_fill_candidate_is_review_only(self) -> None:
+        self.orders = [{
+            "id": "00000000-0000-4000-8000-000000000002",
+            "client_order_id": "legacy", "status": "canceled", "filled_qty": "0",
+        }]
+        # The fixture normally returns the same list for both order endpoints.
+        original = self.probe._transport
+
+        def only_history(request, timeout):  # type: ignore[no-untyped-def]
+            if "status=open" in request.full_url:
+                return 200, b"[]"
+            return original(request, timeout)
+
+        self.probe._transport = only_history
+        report = await opening_preflight(self.probe, connector=self.connect)
+        self.assertFalse(report["opening_checks_passed"])
+        self.assertFalse(report["authorizes_orders"])
+        self.assertIsNotNone(report["zero_fill_history_candidate"])
+        self.assertNotIn("legacy", str(report))

@@ -6,6 +6,7 @@ import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .options_paper_history import zero_fill_history
 from .options_paper_probe import OptionsPaperProbe, PaperProbeError
 from .paper_artifact_io import publish_private_artifact
 from .paper_storage_safety import paper_storage_runtime
@@ -38,6 +39,7 @@ async def opening_preflight(
     """Check a new exclusive campaign account; no account identity or balances emitted."""
     blockers: list[str] = []
     checks: dict[str, bool] = {}
+    history_candidate: dict[str, object] | None = None
     storage = paper_storage_runtime()
     checks["storage_patch_known"] = storage.wal_reset_fix_known
     if not storage.wal_reset_fix_known:
@@ -60,6 +62,10 @@ async def opening_preflight(
             try:
                 value, _ = probe._read(path)
                 checks[name] = isinstance(value, list) and len(value) == 0
+                if name == "history_empty" and not checks[name]:
+                    digest, count = zero_fill_history(value)
+                    if count:
+                        history_candidate = {"history_sha256": digest, "count": count}
             except Exception:
                 checks[name] = False
             if not checks[name]:
@@ -90,6 +96,9 @@ async def opening_preflight(
         "checked_at": datetime.now(UTC),
         "sqlite": storage.sqlite_version,
         "checks": checks,
+        "zero_fill_history_candidate": (history_candidate
+                                        if checks.get("working_orders_empty")
+                                        and checks.get("positions_empty") else None),
         "blockers": blockers,
         "opening_checks_passed": not blockers,
         "authorizes_orders": False,

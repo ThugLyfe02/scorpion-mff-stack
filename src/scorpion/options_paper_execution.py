@@ -17,6 +17,7 @@ from uuid import UUID
 from .config import MARKET_TZ
 from .fail_safe_control import NoTradeSafetyLatch
 from .options_king_campaign import paper_account_admitted
+from .options_paper_history import HistoryApproval, zero_fill_history
 from .options_paper_ledger import Observation, OptionPaperLedger, validate_symbol
 from .options_paper_probe import (
     ORIGIN,
@@ -142,6 +143,7 @@ class OptionsPaperExecution:
         if any(row["state"] == "UNKNOWN" for row in rows):
             raise PaperProbeError("unknown order blocks further dispatch")
         seen_open: set[str] = set()
+        legacy: list[object] = []
         for path, open_only in (
             ("/v2/orders?status=all&limit=500&nested=false", False),
             ("/v2/orders?status=open&limit=500&nested=false", True),
@@ -155,6 +157,9 @@ class OptionsPaperExecution:
                     raise PaperProbeError("malformed order roster")
                 identity: str = item["client_order_id"]
                 row = by_id.get(identity)
+                if row is None and not open_only:
+                    legacy.append(item)
+                    continue
                 if row is None or identity in seen:
                     raise PaperProbeError("foreign or duplicate order")
                 order = decode_order(self.ledger.account, identity, item, digest)
@@ -165,6 +170,8 @@ class OptionsPaperExecution:
                 seen_open = seen
             elif seen != {str(row["intent_id"]) for row in rows if row["broker_id"] is not None}:
                 raise PaperProbeError("complete campaign-order roster mismatch")
+        if zero_fill_history(legacy) != self.ledger.history_pin():
+            raise PaperProbeError("prior opening history changed or not admitted")
         if seen_open != {str(row["intent_id"]) for row in rows if row["state"] in _OPEN}:
             raise PaperProbeError("working order roster incomplete")
         expected: dict[str, int] = {}
@@ -192,6 +199,23 @@ class OptionsPaperExecution:
         if actual != {symbol: qty for symbol, qty in expected.items() if qty}:
             raise PaperProbeError("position roster differs from ledger")
         return buying_power
+
+    def admit_opening_history(self, approval: HistoryApproval) -> None:
+        """Independently signed, terminal zero-fill legacy baseline; no broker mutation."""
+        approval.verify(self._reviewer_key, datetime.now(UTC))
+        if approval.account != self.ledger.account:
+            raise PaperProbeError("history approval account mismatch")
+        expected = (approval.history_sha256, approval.count)
+        for _ in range(2):
+            self._account()
+            rows, _ = self._probe._read("/v2/orders?status=all&limit=500&nested=false")
+            if zero_fill_history(rows) != expected:
+                raise PaperProbeError("signed history does not match provider")
+            for path in ("/v2/orders?status=open&limit=500&nested=false", "/v2/positions"):
+                value, _ = self._probe._read(path)
+                if value != []:
+                    raise PaperProbeError("account not opening-flat")
+        self.ledger.pin_opening_history(*expected)
 
     def _clock(self, now: datetime, *, buy: bool) -> None:
         raw, _ = self._probe._get("/v2/clock")

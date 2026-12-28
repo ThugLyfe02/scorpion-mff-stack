@@ -41,6 +41,10 @@ CREATE TABLE IF NOT EXISTS option_intents (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS option_stage_once
 ON option_intents(call_id, action) WHERE action IN ('ENTRY','DIP','REENTRY');
+CREATE TABLE IF NOT EXISTS option_opening_history (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    history_sha256 TEXT NOT NULL, count INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS option_dispatch_claims (
     intent_id TEXT NOT NULL REFERENCES option_intents(intent_id),
     operation TEXT NOT NULL, permit_sha256 TEXT NOT NULL UNIQUE,
@@ -347,11 +351,41 @@ class OptionPaperLedger:
             USING(call_id) ORDER BY i.intent_id"""
         ))
 
+    @staticmethod
+    def _history(db: sqlite3.Connection) -> tuple[str, int]:
+        row = db.execute("SELECT * FROM option_opening_history WHERE singleton=1").fetchone()
+        if row is None:
+            return stable_hash(()), 0
+        return str(row["history_sha256"]), int(row["count"])
+
+    def history_pin(self) -> tuple[str, int]:
+        with closing(self._connect()) as db:
+            return self._history(db)
+
+    def pin_opening_history(self, digest: str, count: int) -> None:
+        """Only after externally verified signed approval; immutable across dispatches."""
+        if not re.fullmatch(r"[a-f0-9]{64}", digest) or type(count) is not int or not 0 < count < 500:
+            raise ValueError("invalid opening history pin")
+        with self._write() as db:
+            prior = db.execute("SELECT * FROM option_opening_history WHERE singleton=1").fetchone()
+            if prior is not None:
+                if self._history(db) != (digest, count):
+                    raise ValueError("opening history pin immutable")
+                return
+            if (db.execute("SELECT 1 FROM option_dispatch_claims").fetchone()
+                    or db.execute(
+                        "SELECT 1 FROM option_intents WHERE broker_id IS NOT NULL",
+                    ).fetchone()):
+                raise ValueError("opening history cannot be changed after execution")
+            db.execute("INSERT INTO option_opening_history VALUES (1,?,?)", (digest, count))
+
     def execution_view(self) -> tuple[tuple[dict[str, object], ...], str]:
         """Return a stable exact intent roster and commitment, not authority."""
         with closing(self._connect()) as db:
+            db.execute("BEGIN")
             rows = self._execution_rows(db)
-        return rows, stable_hash((self.account, self.portfolio_cap_cents, rows))
+            history = self._history(db)
+        return rows, stable_hash((self.account, self.portfolio_cap_cents, history, rows))
 
     def claim_dispatch(
         self, client_id: str, operation: str, book_sha256: str, permit_sha256: str,
@@ -364,7 +398,8 @@ class OptionPaperLedger:
             raise ValueError("invalid dispatch commitment")
         with self._write() as db:
             rows = self._execution_rows(db)
-            if stable_hash((self.account, self.portfolio_cap_cents, rows)) != book_sha256:
+            history = self._history(db)
+            if stable_hash((self.account, self.portfolio_cap_cents, history, rows)) != book_sha256:
                 raise ValueError("ledger changed since review")
             if any(row["state"] == "UNKNOWN" for row in rows):
                 raise ValueError("unresolved broker outcome")
@@ -377,6 +412,7 @@ class OptionPaperLedger:
                 (client_id, operation),
             ).fetchone():
                 raise ValueError("dispatch already claimed")
+            db.execute("INSERT OR IGNORE INTO option_opening_history VALUES (1,?,?)", history)
             db.execute("INSERT INTO option_dispatch_claims VALUES (?,?,?)",
                        (client_id, operation, permit_sha256))
             db.execute("UPDATE option_intents SET state='UNKNOWN' WHERE intent_id=?",
