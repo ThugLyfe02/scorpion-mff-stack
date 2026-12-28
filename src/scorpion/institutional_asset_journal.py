@@ -1,0 +1,272 @@
+"""Private persistent DNA archive and one-shot benchmark campaign admission.
+
+CAS hash-linked entries, external head required, journal-wide declared
+identity/interval reuse rejection. Registration order is durable but is not
+an external trusted timestamp or proof of source identity/independence.
+"""
+from __future__ import annotations
+
+import os
+import sqlite3
+import stat
+from bisect import bisect_left
+from collections import defaultdict
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+from .execution_meta_labels import _fields, _unique_json
+from .institutional_benchmark import PLAN_SCHEMA, REPORT_SCHEMA, validate_plan, verify_result
+from .institutional_evidence_atlas import HORIZONS
+from .institutional_filings import MAX_NS
+from .institutional_flow import symbol
+from .market_asset_memory import GENESIS, MAX_BYTES, MAX_REPORT_BYTES, _connect
+from .market_intelligence_assets import digest, integer, opaque
+from .provenance import canonical_json, stable_hash
+
+MAX_ENTRIES = 512
+
+
+def initialize(path: Path) -> None:
+    info = path.parent.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077):
+        raise ValueError("private journal directory required")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    os.close(fd)
+    with closing(_connect(path)) as db, db:
+        db.execute("CREATE TABLE assets (seq INTEGER PRIMARY KEY, parent TEXT NOT NULL, "
+                   "head TEXT UNIQUE NOT NULL, payload BLOB NOT NULL)")
+
+
+class Registry:
+    def __init__(self) -> None:
+        self.identities: set[str] = set()
+        self.sources: set[str] = set()
+        self.intervals: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
+        self.plans: dict[str, tuple[str, int, int]] = {}
+        self.results: set[str] = set()
+        self.windows = 0
+        self.last_clock = 0
+
+    def _reserve(self, identity: str, source: str, instrument: str, group: str,
+                 start: int, end: int) -> None:
+        opaque(identity)
+        digest(source)
+        symbol(instrument)
+        opaque(group)
+        integer(start, 1, MAX_NS)
+        integer(end, start, MAX_NS)
+        if identity in self.identities or source in self.sources:
+            raise ValueError("declared evidence already reserved")
+        # Compare both instrument and group. This is strict single-use within
+        # the journal, not a guarantee against aliasing or another database.
+        keys = (("instrument", instrument), ("group", group))
+        for key in keys:
+            previous = self.intervals[key]
+            pos = bisect_left(previous, (start, end))
+            if ((pos and previous[pos-1][1] >= start)
+                    or (pos < len(previous) and previous[pos][0] <= end)):
+                raise ValueError("overlapping evidence interval")
+        for key in keys:
+            previous = self.intervals[key]
+            previous.insert(bisect_left(previous, (start, end)), (start, end))
+        self.identities.add(identity)
+        self.sources.add(source)
+
+    def consume(self, payload: dict[str, Any]) -> None:
+        schema = payload.get("schema")
+        if schema == PLAN_SCHEMA:
+            cases, _ = validate_plan(payload)
+            campaign = payload["campaign"]
+            clock = payload["declared_freeze_ns"]
+            if campaign in self.plans:
+                raise ValueError("campaign already registered")
+            for case in cases:
+                self._reserve(case.identity, stable_hash(("benchmark-case", campaign, case.identity)),
+                              case.instrument,
+                              case.leakage_group, case.feature_start_ns,
+                              case.label_event_ns+payload["embargo_ns"])
+            self.plans[campaign] = (stable_hash(payload), len(cases),
+                                    max(c.label_event_ns for c in cases))
+        elif schema == REPORT_SCHEMA:
+            verify_result(payload)
+            campaign = payload["campaign"]
+            clock = payload["as_of_ns"]
+            plan = self.plans.get(campaign)
+            if (plan is None or plan[0] != payload["plan_sha256"] or plan[1] != payload["case_count"]
+                    or plan[2] > clock or campaign in self.results):
+                raise ValueError("unregistered, changed, or already evaluated campaign")
+            # Even incomplete results consume the campaign to prevent iterative
+            # evaluation on the same holdout.
+            for source in (*payload["feature_sources"], *payload["outcome_sources"]):
+                if source in self.sources:
+                    raise ValueError("outcome evidence reused")
+                self.sources.add(source)
+            self.results.add(campaign)
+        elif schema == "scorpion.institutional-evidence-atlas.v1":
+            if payload.get("authority") != "RESEARCH_ONLY" or any(
+                payload.get(k) is not False for k in (
+                "causal_impact_verified", "source_authenticity_verified", "coverage_complete",
+                "authorizes_orders", "certifies_performance", "authorizes_model_promotion",
+            )):
+                raise ValueError("atlas authority")
+            if stable_hash({k: v for k, v in payload.items() if k != "report_sha256"}) != digest(
+                payload.get("report_sha256")
+            ):
+                raise ValueError("atlas report integrity")
+            clock = integer(payload["as_of_ns"], 1, MAX_NS)
+            windows = payload["windows"]
+            if not isinstance(windows, list) or not 1 <= len(windows) <= 2048:
+                raise ValueError("atlas roster")
+            for row in windows:
+                _fields(row, {"window", "instrument", "leakage_group", "start_ns", "end_ns",
+                              "outcome_end_ns", "source_sha256", "fingerprint", "estimated_direction",
+                              "within_window_midpoint_change_bps", "observed_markouts"})
+                end = integer(row["end_ns"], row["start_ns"]+1, clock)
+                if row["outcome_end_ns"] != end+max(HORIZONS) or row["outcome_end_ns"] > clock:
+                    raise ValueError("atlas horizon incomplete")
+                self._reserve(row["window"], row["source_sha256"], row["instrument"],
+                              row["leakage_group"], row["start_ns"], row["outcome_end_ns"])
+                self.windows += 1
+        else:
+            raise ValueError("asset schema")
+        if clock < self.last_clock:
+            raise ValueError("declared journal clock regression")
+        self.last_clock = clock
+
+
+def _link(seq: int, previous: str, payload: dict[str, Any]) -> str:
+    return stable_hash(("scorpion.institutional-asset-journal.v1", seq, previous, payload))
+
+
+def _scan(db: sqlite3.Connection, expected: str) -> tuple[int, int, Registry]:
+    digest(expected)
+    count, size, largest = db.execute(
+        "SELECT COUNT(*), COALESCE(SUM(length(payload)),0), "
+        "COALESCE(MAX(length(payload)),0) FROM assets"
+    ).fetchone()
+    if count > MAX_ENTRIES or size > MAX_BYTES or largest > MAX_REPORT_BYTES:
+        raise ValueError("asset storage bound")
+    registry = Registry()
+    previous = GENESIS
+    for index, (seq, parent, head, raw) in enumerate(db.execute(
+        "SELECT seq,parent,head,payload FROM assets ORDER BY seq"
+    ), 1):
+        payload = _unique_json(raw)
+        if (seq != index or parent != previous or _link(seq, parent, payload) != head
+                or canonical_json(payload).encode() != raw):
+            raise ValueError("asset journal link integrity")
+        registry.consume(payload)
+        previous = head
+    if expected != previous:
+        raise ValueError("expected head mismatch")
+    return count, size, registry
+
+
+def append(path: Path, expected: str, payload: dict[str, Any]) -> str:
+    """Trusted caller only; CLI recomputes reports from pinned source inputs."""
+    raw = canonical_json(payload).encode()
+    if len(raw) > MAX_REPORT_BYTES:
+        raise ValueError("asset payload bound")
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        count, size, registry = _scan(db, expected)
+        if count >= MAX_ENTRIES or size+len(raw) > MAX_BYTES:
+            raise ValueError("journal storage bound")
+        # Normalize to the same representation that is validated during replay.
+        registry.consume(_unique_json(raw))
+        head = _link(count+1, expected, payload)
+        db.execute("INSERT INTO assets VALUES (?,?,?,?)", (count+1, expected, head, raw))
+    return head
+
+
+def verify(path: Path, expected: str) -> dict[str, Any]:
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN")
+        count, size, registry = _scan(db, expected)
+    return {"head": expected, "entries": count, "canonical_bytes": size,
+            "dna_windows": registry.windows, "registered_campaigns": len(registry.plans),
+            "evaluated_campaigns": len(registry.results), "reserved_sources": len(registry.sources),
+            "source_authenticity_verified": False, "authorizes_orders": False}
+
+
+def export(path: Path, expected: str, sequence: int) -> dict[str, Any]:
+    """Recover a committed private payload even after atomic publication fails."""
+    integer(sequence, 1, MAX_ENTRIES)
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN")
+        count, _, _ = _scan(db, expected)
+        if sequence > count:
+            raise ValueError("unknown asset sequence")
+        raw = db.execute("SELECT payload FROM assets WHERE seq=?", (sequence,)).fetchone()[0]
+        payload: dict[str, Any] = _unique_json(raw)
+    return payload
+
+
+def neighbors(path: Path, expected: str, query: dict[str, Any], *,
+              window: str, top_k: int) -> dict[str, Any]:
+    """Fixed anonymous DNA distance over prior elapsed same-instrument windows.
+
+    References must have been archived by their declared report clock before
+    the query feature window begins. No outcome information used for ranking.
+    """
+    from fractions import Fraction
+
+    integer(top_k, 1, 50)
+    opaque(window)
+    if query.get("schema") != "scorpion.institutional-evidence-atlas.v1":
+        raise ValueError("atlas query required")
+    Registry().consume(query)
+    targets = [r for r in query["windows"] if r["window"] == window]
+    if len(targets) != 1:
+        raise ValueError("target window not found")
+    target = targets[0]
+
+    def vector(row: dict[str, Any]) -> tuple[Fraction, ...] | None:
+        values = []
+        for key in ("classified_share", "off_exchange_share", "estimated_signed_share"):
+            val = row["fingerprint"].get(key)
+            if val is None:
+                return None
+            n = integer(val["numerator"], -10**18, 10**18)
+            d = integer(val["denominator"], 1, 10**18)
+            ratio = Fraction(n, d)
+            if not (-1 if key == "estimated_signed_share" else 0) <= ratio <= 1:
+                raise ValueError("invalid DNA ratio")
+            values.append(ratio)
+        return tuple(values)
+
+    target_vector = vector(target)
+    matches: list[tuple[Fraction, str, dict[str, Any]]] = []
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN")
+        _scan(db, expected)
+        if target_vector is not None:
+            for (raw,) in db.execute("SELECT payload FROM assets ORDER BY seq"):
+                report: dict[str, Any] = _unique_json(raw)
+                if (report.get("schema") != query["schema"]
+                        or report.get("data_class") != query.get("data_class")
+                        or report["as_of_ns"] >= target["start_ns"]):
+                    continue
+                for row in report["windows"]:
+                    if (row["instrument"] != target["instrument"]
+                            or row["leakage_group"] == target["leakage_group"]
+                            or row["outcome_end_ns"] >= target["start_ns"]
+                            or row["source_sha256"] == target["source_sha256"]):
+                        continue
+                    ref = vector(row)
+                    if ref is None:
+                        continue
+                    distance = sum((abs(a-b) for a, b in zip(target_vector, ref, strict=True)),
+                                   Fraction())
+                    matches.append((distance, row["window"], row))
+    ranked = []
+    for distance, identity, row in sorted(matches, key=lambda item: (item[0], item[1]))[:top_k]:
+        ranked.append({"window": identity, "distance": {"numerator": distance.numerator,
+                                                       "denominator": distance.denominator},
+                       "prior_markouts": row["observed_markouts"]})
+    return {"schema": "scorpion.institutional-dna-neighbors.v1", "authority": "RESEARCH_ONLY",
+            "journal_head": expected, "target_window": window, "target_vector_available": (
+                target_vector is not None), "candidates": len(matches), "nearest": ranked,
+            "source_authenticity_verified": False, "predictive_value_verified": False,
+            "authorizes_orders": False}
