@@ -101,7 +101,7 @@ class OptionsPaperProbe:
             raise PaperProbeError("dedicated options paper credentials required")
         self._transport = transport
 
-    def _get(self, path: str) -> tuple[dict[str, object], str]:
+    def _read(self, path: str) -> tuple[object, str]:
         # The only caller paths are fixed account and validated OCC contract.
         request = urllib.request.Request(
             ORIGIN + path, method="GET",
@@ -115,9 +115,13 @@ class OptionsPaperProbe:
             data = json.loads(raw, object_pairs_hook=_pairs, parse_constant=_reject_constant)
         except (ValueError, RecursionError):
             raise PaperProbeError("invalid paper JSON") from None
+        return data, hashlib.sha256(raw).hexdigest()
+
+    def _get(self, path: str) -> tuple[dict[str, object], str]:
+        data, digest = self._read(path)
         if not isinstance(data, dict):
             raise PaperProbeError("invalid paper response object")
-        return data, hashlib.sha256(raw).hexdigest()
+        return data, digest
 
     def account(self) -> AccountEvidence:
         account, digest = self._get("/v2/account")
@@ -160,39 +164,48 @@ class OptionsPaperProbe:
             raise PaperProbeError("invalid campaign client id")
         self.account()
         data, digest = self._get("/v2/orders:by_client_order_id?client_order_id=" + client_id)
-        side = data.get("side")
-        symbol = data.get("symbol")
-        broker_id = data.get("id")
-        if (
-            data.get("client_order_id") != client_id or data.get("asset_class") != "us_option"
-            or data.get("type") != "limit" or data.get("time_in_force") != "day"
-            or data.get("order_class") not in (None, "", "simple")
-            or data.get("legs") not in (None, [])
-            or data.get("extended_hours") is not False
-            or not isinstance(symbol, str) or not isinstance(broker_id, str)
-            or side not in ("buy", "sell")
-            or data.get("position_intent") != ("buy_to_open" if side == "buy" else "sell_to_close")
-        ):
-            raise PaperProbeError("unsupported or mismatched option order")
-        states = {
-            "new": "WORKING", "accepted": "WORKING", "pending_new": "WORKING",
-            "partially_filled": "PARTIAL", "filled": "FILLED", "canceled": "CANCELLED",
-            "expired": "EXPIRED", "rejected": "REJECTED",
-        }
-        state = states.get(str(data.get("status")))
-        if state is None:
-            raise PaperProbeError("unrecognized order status")
-        qty = _money(data.get("qty"))
-        filled = _money(data.get("filled_qty"), allow_zero=True)
-        limit_price = _money(data.get("limit_price"))
-        cents = limit_price * 100
-        if any(x != x.to_integral_value() for x in (qty, filled, cents)):
-            raise PaperProbeError("fractional order or non-cent premium refused")
-        if filled > 0:
-            avg = _money(data.get("filled_avg_price"))
-            if (side == "buy" and avg > limit_price) or (side == "sell" and avg < limit_price):
-                raise PaperProbeError("fill exceeds limit bound")
-        return Observation(
-            self._account, client_id, broker_id, "sha256:" + digest, symbol, str(side),
-            int(qty), int(cents), int(filled), state,
-        )
+        return decode_order(self._account, client_id, data, digest)
+
+
+def decode_order(
+    account: str, client_id: str, data: dict[str, object], digest: str,
+) -> Observation:
+    """Validate one provider order against the campaign-only single-leg schema."""
+    if not re.fullmatch(r"ok-[a-f0-9]{40}", client_id):
+        raise PaperProbeError("invalid campaign client id")
+    side = data.get("side")
+    symbol = data.get("symbol")
+    broker_id = data.get("id")
+    if (
+        data.get("client_order_id") != client_id or data.get("asset_class") != "us_option"
+        or data.get("type") != "limit" or data.get("time_in_force") != "day"
+        or data.get("order_class") not in (None, "", "simple")
+        or data.get("legs") not in (None, [])
+        or data.get("extended_hours") is not False
+        or not isinstance(symbol, str) or not isinstance(broker_id, str)
+        or side not in ("buy", "sell")
+        or data.get("position_intent") != ("buy_to_open" if side == "buy" else "sell_to_close")
+    ):
+        raise PaperProbeError("unsupported or mismatched option order")
+    states = {
+        "new": "WORKING", "accepted": "WORKING", "pending_new": "WORKING",
+        "partially_filled": "PARTIAL", "filled": "FILLED", "canceled": "CANCELLED",
+        "expired": "EXPIRED", "rejected": "REJECTED",
+    }
+    state = states.get(str(data.get("status")))
+    if state is None:
+        raise PaperProbeError("unrecognized order status")
+    qty = _money(data.get("qty"))
+    filled = _money(data.get("filled_qty"), allow_zero=True)
+    limit_price = _money(data.get("limit_price"))
+    cents = limit_price * 100
+    if any(x != x.to_integral_value() for x in (qty, filled, cents)):
+        raise PaperProbeError("fractional order or non-cent premium refused")
+    if filled > 0:
+        avg = _money(data.get("filled_avg_price"))
+        if (side == "buy" and avg > limit_price) or (side == "sell" and avg < limit_price):
+            raise PaperProbeError("fill exceeds limit bound")
+    return Observation(
+        account, client_id, broker_id, "sha256:" + digest, symbol, str(side),
+        int(qty), int(cents), int(filled), state,
+    )

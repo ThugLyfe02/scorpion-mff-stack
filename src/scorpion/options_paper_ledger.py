@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
+from .provenance import stable_hash
+
 _TERMINAL = frozenset({"FILLED", "CANCELLED", "REJECTED", "EXPIRED"})
 _BUY_STAGES = {"ENTRY": 30, "DIP": 40, "REENTRY": 30}
 _SELL_STAGES = frozenset({"TRIM", "CLOSE", "FLATTEN"})
@@ -39,6 +41,11 @@ CREATE TABLE IF NOT EXISTS option_intents (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS option_stage_once
 ON option_intents(call_id, action) WHERE action IN ('ENTRY','DIP','REENTRY');
+CREATE TABLE IF NOT EXISTS option_dispatch_claims (
+    intent_id TEXT NOT NULL REFERENCES option_intents(intent_id),
+    operation TEXT NOT NULL, permit_sha256 TEXT NOT NULL UNIQUE,
+    PRIMARY KEY(intent_id, operation)
+);
 CREATE TABLE IF NOT EXISTS option_observations (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     intent_id TEXT NOT NULL REFERENCES option_intents(intent_id),
@@ -332,3 +339,45 @@ class OptionPaperLedger:
             "unknown": sum(r["state"] == "UNKNOWN" for r in rows),
             "terminal": sum(r["state"] in _TERMINAL for r in rows),
         }
+
+    @staticmethod
+    def _execution_rows(db: sqlite3.Connection) -> tuple[dict[str, object], ...]:
+        return tuple(dict(row) for row in db.execute(
+            """SELECT i.*, c.symbol FROM option_intents i JOIN option_calls c
+            USING(call_id) ORDER BY i.intent_id"""
+        ))
+
+    def execution_view(self) -> tuple[tuple[dict[str, object], ...], str]:
+        """Return a stable exact intent roster and commitment, not authority."""
+        with closing(self._connect()) as db:
+            rows = self._execution_rows(db)
+        return rows, stable_hash((self.account, self.portfolio_cap_cents, rows))
+
+    def claim_dispatch(
+        self, client_id: str, operation: str, book_sha256: str, permit_sha256: str,
+    ) -> None:
+        """Persist ambiguity BEFORE transport. A claimed operation is never retried."""
+        if operation not in ("SUBMIT", "CANCEL"):
+            raise ValueError("unsupported dispatch operation")
+        if any(not re.fullmatch(r"[a-f0-9]{64}", x)
+               for x in (book_sha256, permit_sha256)):
+            raise ValueError("invalid dispatch commitment")
+        with self._write() as db:
+            rows = self._execution_rows(db)
+            if stable_hash((self.account, self.portfolio_cap_cents, rows)) != book_sha256:
+                raise ValueError("ledger changed since review")
+            if any(row["state"] == "UNKNOWN" for row in rows):
+                raise ValueError("unresolved broker outcome")
+            eligible = ("REVIEWED",) if operation == "SUBMIT" else ("WORKING", "PARTIAL")
+            row = next((row for row in rows if row["intent_id"] == client_id), None)
+            if row is None or row["state"] not in eligible:
+                raise ValueError("dispatch state refused")
+            if db.execute(
+                "SELECT 1 FROM option_dispatch_claims WHERE intent_id=? AND operation=?",
+                (client_id, operation),
+            ).fetchone():
+                raise ValueError("dispatch already claimed")
+            db.execute("INSERT INTO option_dispatch_claims VALUES (?,?,?)",
+                       (client_id, operation, permit_sha256))
+            db.execute("UPDATE option_intents SET state='UNKNOWN' WHERE intent_id=?",
+                       (client_id,))
