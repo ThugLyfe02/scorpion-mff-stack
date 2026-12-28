@@ -1,0 +1,10 @@
+[Unit]
+Description=Record daily read-only paper-provider readiness
+
+[Timer]
+OnCalendar=*-*-* 08:45:00 America/New_York
+Persistent=false
+Unit=scorpion-private-paper-readiness.service
+
+[Install]
+WantedBy=timers.target

@@ -317,3 +317,35 @@ class TestOptionsExecution(TestCase):
         with self.assertRaises(PaperProbeError):
             self.execution.admit_opening_history(self.history_approval())
         self.assertEqual(self.ledger.history_pin()[1], 0)
+
+    def test_restart_after_partial_fill_and_cancel_replay(self) -> None:
+        """Restart the ledger/dispatcher at both durable ambiguity boundaries."""
+        self.execution.dispatch(self.permit())
+        self.orders = [self.order("partially_filled", "1")]
+        self.positions = [{"asset_class": "us_option", "side": "long",
+                           "symbol": SYMBOL, "qty": "1"}]
+        self.ledger = OptionPaperLedger(self.path, "fixture", 200_000)
+        self.execution = OptionsPaperExecution(
+            self.ledger, self.key.public_key().public_bytes_raw(), latch=self.latch,
+            transport=self.send,
+        )
+        self.assertTrue(self.execution.reconcile(self.client))
+        self.assertFalse(self.execution.reconcile(self.client))
+        self.assertEqual(self.ledger.summary()["reserved_cents"], 20_200)
+        permit = self.permit("CANCEL")
+        self.fail_mutation = True
+        with self.assertRaises(PaperProbeError):
+            self.execution.dispatch(permit)
+        self.ledger = OptionPaperLedger(self.path, "fixture", 200_000)
+        self.execution = OptionsPaperExecution(
+            self.ledger, self.key.public_key().public_bytes_raw(), latch=self.latch,
+            transport=self.send,
+        )
+        self.assertEqual(self.ledger.summary()["unknown"], 1)
+        with self.assertRaises(PaperProbeError):
+            self.execution.dispatch(permit)
+        self.orders = [self.order("canceled", "1")]
+        self.assertTrue(self.execution.reconcile(self.client))
+        self.assertFalse(self.execution.reconcile(self.client))
+        self.assertEqual(self.ledger.summary()["reserved_cents"], 10_100)
+        self.assertEqual(len(self.mutations), 2)
