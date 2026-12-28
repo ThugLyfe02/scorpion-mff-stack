@@ -103,6 +103,29 @@ class Registry:
                     raise ValueError("outcome evidence reused")
                 self.sources.add(source)
             self.results.add(campaign)
+        elif schema == "scorpion.capture-atlas-derivation.v1":
+            _fields(payload, {"schema", "authority", "as_of_ns", "capture_head", "policy_sha256",
+                              "capture_report_sha256", "recipe_sha256", "availability", "atlas",
+                              "vendor_authenticity_verified", "authorizes_orders",
+                              "authorizes_model_promotion", "authorizes_redistribution",
+                              "report_sha256"})
+            if (payload["authority"] != "RESEARCH_ONLY"
+                    or payload["availability"] != "MAX_DECLARED_RECEIPT_AND_REVIEW"
+                    or any(payload[k] is not False for k in ("vendor_authenticity_verified",
+                        "authorizes_orders", "authorizes_model_promotion",
+                        "authorizes_redistribution"))
+                    or stable_hash({k: v for k, v in payload.items() if k != "report_sha256"})
+                    != digest(payload["report_sha256"])):
+                raise ValueError("capture atlas derivation integrity")
+            for key in ("capture_head", "policy_sha256", "capture_report_sha256", "recipe_sha256"):
+                digest(payload[key])
+            inner = payload["atlas"]
+            clock = integer(payload["as_of_ns"], 1, MAX_NS)
+            if (inner.get("schema") != "scorpion.institutional-evidence-atlas.v1"
+                    or inner.get("as_of_ns") != clock
+                    or inner.get("data_class") not in ("SYNTHETIC", "DECLARED_HISTORICAL")):
+                raise ValueError("capture atlas derivation scope")
+            self.consume(inner)
         elif schema == "scorpion.institutional-evidence-atlas.v1":
             if payload.get("authority") != "RESEARCH_ONLY" or any(
                 payload.get(k) is not False for k in (
@@ -244,6 +267,8 @@ def neighbors(path: Path, expected: str, query: dict[str, Any], *,
         if target_vector is not None:
             for (raw,) in db.execute("SELECT payload FROM assets ORDER BY seq"):
                 report: dict[str, Any] = _unique_json(raw)
+                if report.get("schema") == "scorpion.capture-atlas-derivation.v1":
+                    report = report["atlas"]
                 if (report.get("schema") != query["schema"]
                         or report.get("data_class") != query.get("data_class")
                         or report["as_of_ns"] >= target["start_ns"]):
