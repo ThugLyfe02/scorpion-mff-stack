@@ -169,3 +169,41 @@ def contention_blockers(report: dict[str, Any]) -> tuple[str, ...]:
         if 10 * loaded > 11 * max(1, base):
             blockers.add("benchmark_interference_p99:" + field)
     return tuple(sorted(blockers))
+
+def historical_blockers(report: dict[str, Any]) -> tuple[str, ...]:
+    """Refuse incomplete archive inventories; do not establish usage rights."""
+    if (
+        report.get("schema") != "scorpion.historical-handoff-review.v1"
+        or report.get("status") != "DEVELOPMENT_INVENTORY_REVIEW_REQUIRED"
+        or report.get("usage") != "HISTORICAL_DEVELOPMENT_ONLY"
+        or report.get("holdout_eligible") is not False
+        or report.get("authorizes_orders") is not False
+        or report.get("blockers") != []
+        or report.get("missing_names") != [] or report.get("unexpected_names") != []
+    ):
+        return ("historical_handoff_incomplete_or_wrong_scope",)
+    expected = numeric(report.get("expected_archives"), minimum=1, maximum=32)
+    present = numeric(report.get("present_archives"), maximum=32)
+    corpus = report.get("corpus")
+    if not isinstance(corpus, dict):
+        return ("historical_corpus_missing",)
+    archive_pins = corpus.get("archive_pins")
+    audit_pins = corpus.get("audit_pins")
+    if (
+        present != expected
+        or not isinstance(archive_pins, list) or not isinstance(audit_pins, list)
+        or len(archive_pins) != expected or len(audit_pins) != expected
+        or any(not isinstance(v, str) or not re.fullmatch(r"[0-9a-f]{64}", v)
+               for v in archive_pins + audit_pins)
+        or len(set(archive_pins)) != expected or len(set(audit_pins)) != expected
+        or corpus.get("usage") != "HISTORICAL_DEVELOPMENT_ONLY"
+        or corpus.get("holdout_eligible") is not False
+        or corpus.get("authorizes_orders") is not False
+    ):
+        return ("historical_corpus_roster_or_scope",)
+    total = numeric(corpus.get("call_rows"))
+    unique = numeric(corpus.get("unique_exact_call_records"))
+    repeated = numeric(corpus.get("repeated_exact_call_records"))
+    if unique + repeated != total:
+        return ("historical_corpus_count_mismatch",)
+    return ()

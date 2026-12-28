@@ -33,7 +33,8 @@ behavior, clock sync, cgroup/physical isolation, or broker-path latency.
 Collect the seven artifacts in PR19_PAPER_CAMPAIGN_STAGING.md and independently
 sign the original preflight receipt. For this stricter command,
 opening-checkpoint.json must be the original signed checkpoint receipt,
-not an unsigned summary. The checkpoint public key is obtained independently
+not an unsigned summary, and historical-corpus.json must be the completed
+handoff-review output described in section 5 (not a bare corpus result). The checkpoint public key is obtained independently
 from the witness, never from a self-declared evidence file. Obtain exact-head
 CI run and full job list from GitHub using an authorized read-only client.
 Retain the exact response bytes and their SHA256 pins separately. The run
@@ -126,7 +127,7 @@ Retain an independent roster of every original archive, e.g.:
 
 Missing and unexpected archives block; all present files are audited with
 the existing bounded archive reader and corpus duplicate accounting. Use the
-embedded corpus as a separately retained original audit result as appropriate.
+entire handoff review as historical-corpus.json for the stricter release review.
 No historical file becomes prospective validation evidence. Verify rights,
 instrument mappings, receipt timestamps, CSV/Parquet equivalence and quote
 coverage separately before relying on historical estimates. No data is

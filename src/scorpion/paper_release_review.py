@@ -12,7 +12,13 @@ from .execution_meta_labels import _stamp
 from .paper_artifact_io import publish_private_artifact
 from .paper_campaign_stage import verify_stage
 from .paper_checkpoint_witness import verify_receipt
-from .paper_release_checks import ci_blockers, contention_blockers, object_json, read_pinned
+from .paper_release_checks import (
+    ci_blockers,
+    contention_blockers,
+    historical_blockers,
+    object_json,
+    read_pinned,
+)
 from .paper_venue import load_paper_risk_policy
 from .paper_worker import load_worker_authorization
 from .provenance import canonical_json
@@ -63,6 +69,9 @@ def review_release(
     run = object_json(read_pinned(ci_run, ci_run_pin))
     jobs = object_json(read_pinned(ci_jobs, ci_jobs_pin))
     blockers.extend(ci_blockers(run, jobs, revision))
+    history = object_json(read_pinned(artifacts / "historical-corpus.json",
+                                      pins["historical-corpus.json"]))
+    blockers.extend(historical_blockers(history))
     return {
         "schema": "scorpion.paper-release-review.v1",
         "authority": "REVIEW_ONLY",
@@ -83,6 +92,7 @@ def review_release(
             "verify CI response origin and exact checkout",
             "verify deployment, storage and clock synchronization",
             "verify independent witness key custody and provider evidence origin",
+            "review licensed-data rights, source clocks and historical data equivalence",
             "review risk limits, operator activation and capture-only session",
         ],
         "certifies_deployment": False,

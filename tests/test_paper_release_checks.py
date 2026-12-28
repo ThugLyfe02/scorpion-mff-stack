@@ -8,6 +8,7 @@ from scorpion.paper_release_checks import (
     CI_STEPS,
     ci_blockers,
     contention_blockers,
+    historical_blockers,
     numeric,
     object_json,
     read_pinned,
@@ -127,6 +128,30 @@ class ReleaseChecksTests(unittest.TestCase):
         for value in (True, -1, 1.5, "1"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 numeric(value)
+
+    def test_historical_roster_and_arithmetic(self):
+        report = {
+            "schema": "scorpion.historical-handoff-review.v1",
+            "status": "DEVELOPMENT_INVENTORY_REVIEW_REQUIRED",
+            "usage": "HISTORICAL_DEVELOPMENT_ONLY",
+            "holdout_eligible": False, "authorizes_orders": False,
+            "blockers": [], "missing_names": [], "unexpected_names": [],
+            "expected_archives": 2, "present_archives": 2,
+            "corpus": {
+                "archive_pins": ["a" * 64, "b" * 64],
+                "audit_pins": ["c" * 64, "d" * 64],
+                "usage": "HISTORICAL_DEVELOPMENT_ONLY",
+                "holdout_eligible": False, "authorizes_orders": False,
+                "call_rows": 10, "unique_exact_call_records": 8,
+                "repeated_exact_call_records": 2,
+            },
+        }
+        self.assertEqual(historical_blockers(report), ())
+        report["corpus"]["repeated_exact_call_records"] = 0
+        self.assertEqual(historical_blockers(report), ("historical_corpus_count_mismatch",))
+        report["missing_names"] = ["lost.zip"]
+        self.assertEqual(historical_blockers(report),
+                         ("historical_handoff_incomplete_or_wrong_scope",))
 
     def test_round_trip_json(self):
         report = hyperion_fixture()
