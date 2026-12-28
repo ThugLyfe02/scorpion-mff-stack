@@ -1,0 +1,64 @@
+name: DigitalOcean paper credential preflight
+
+# Manual only. No pull_request, push, schedule, or workflow_call triggers.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: scorpion-digitalocean-paper-preflight
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    environment: paper-deployment
+    timeout-minutes: 3
+    steps:
+      - name: Verify read-only DigitalOcean access
+        shell: bash
+        env:
+          DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import http.client
+          import os
+          import ssl
+          import sys
+
+          token = os.environ.pop("DIGITALOCEAN_ACCESS_TOKEN", "")
+          if not token or token != token.strip() or any(ord(c) < 33 or ord(c) > 126 for c in token):
+              sys.exit("FAIL: missing or malformed paper-deployment credential.")
+
+          # A fixed TLS origin, no redirects, no external dependencies, no checkout.
+          # Do not read or print response bodies, account IDs, project names, or IPs.
+          endpoints = (
+              ("project:read", "/v2/projects?per_page=1"),
+              ("droplet:read", "/v2/droplets?per_page=1"),
+          )
+          for label, path in endpoints:
+              conn = http.client.HTTPSConnection(
+                  "api.digitalocean.com", timeout=15, context=ssl.create_default_context()
+              )
+              try:
+                  conn.request("GET", path, headers={
+                      "Authorization": "Bearer " + token,
+                      "Accept": "application/json",
+                      "User-Agent": "Scorpion-Paper-Preflight/1",
+                  })
+                  response = conn.getresponse()
+                  status = response.status
+                  response.close()
+              except (OSError, http.client.HTTPException, ValueError):
+                  sys.exit("FAIL: DigitalOcean transport error; no response details emitted.")
+              finally:
+                  conn.close()
+              if status != 200:
+                  sys.exit(f"FAIL: {label} returned HTTP {status}. Verify token and scope.")
+              print(f"PASS: {label} endpoint authorized.")
+          print("PASS: credential preflight; zero cloud mutations, zero broker calls.")
+          print("This test does not establish that the credential lacks write scopes.")
+          PY
