@@ -15,6 +15,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from . import institutional_execution_memory as execution_memory
+from . import institutional_learning_rules as learning_rules
 from .execution_meta_labels import _fields, _unique_json
 from .institutional_benchmark import PLAN_SCHEMA, REPORT_SCHEMA, validate_plan, verify_result
 from .institutional_evidence_atlas import HORIZONS
@@ -47,6 +49,18 @@ class Registry:
         self.results: set[str] = set()
         self.windows = 0
         self.last_clock = 0
+        self.learning_plans: dict[str, dict[str, Any]] = {}
+        self.learning_results: dict[str, dict[str, Any]] = {}
+        self.claim_latest: dict[str, str] = {}
+        self.claim_rules: dict[str, str] = {}
+        self.learning_campaigns: set[str] = set()
+        self._resolving_learning = False
+        self.execution_plans: dict[str, dict[str, Any]] = {}
+        self.execution_results: dict[str, dict[str, Any]] = {}
+        self.execution_clients: set[str] = set()
+        self.execution_brokers: set[str] = set()
+        self.execution_sources: set[str] = set()
+        self.execution_campaigns: set[str] = set()
 
     def _reserve(self, identity: str, source: str, instrument: str, group: str,
                  start: int, end: int) -> None:
@@ -75,7 +89,75 @@ class Registry:
 
     def consume(self, payload: dict[str, Any]) -> None:
         schema = payload.get("schema")
-        if schema == PLAN_SCHEMA:
+        if schema == learning_rules.PLAN:
+            claim, benchmark = learning_rules.validate_learning_plan(payload)
+            clock = benchmark["declared_freeze_ns"]
+            pin = stable_hash(payload)
+            rules = learning_rules.rules_digest(payload)
+            if pin in self.learning_plans:
+                raise ValueError("learning plan already registered")
+            if self.claim_rules.get(claim, rules) != rules:
+                raise ValueError("learning claim rules cannot drift")
+            latest = self.claim_latest.get(claim)
+            if latest is not None:
+                result = self.learning_results.get(latest)
+                if result is None:
+                    raise ValueError("learning claim already active")
+                if clock < result["as_of_ns"]+payload["cooldown_ns"]:
+                    raise ValueError("learning claim cooldown")
+            # Reuse the existing benchmark registry for leakage checks. This
+            # deliberately excludes using the exact same evidence twice.
+            self.consume(benchmark)
+            self.claim_latest[claim] = pin
+            self.claim_rules[claim] = rules
+            self.learning_plans[pin] = payload
+            self.learning_campaigns.add(benchmark["campaign"])
+        elif schema == learning_rules.RESULT:
+            pin = digest(payload["learning_plan_sha256"])
+            learning_plan = self.learning_plans.get(pin)
+            if learning_plan is None or pin in self.learning_results:
+                raise ValueError("unregistered or finalized learning plan")
+            learning_rules.recheck(payload, learning_plan)
+            clock = payload["as_of_ns"]
+            self._resolving_learning = True
+            try:
+                self.consume(payload["benchmark"])
+            finally:
+                self._resolving_learning = False
+            self.learning_results[pin] = payload
+        elif schema == execution_memory.PLAN:
+            plan, scenarios = execution_memory.validate_plan(payload)
+            clock = plan["frozen_ns"]
+            pin = stable_hash(payload)
+            if pin in self.execution_plans or plan["campaign"] in self.execution_campaigns:
+                raise ValueError("execution memory campaign reused")
+            for row in plan["cases"]:
+                client = row["client_order_sha256"]
+                if client in self.execution_clients:
+                    raise ValueError("execution memory client reused")
+                self.execution_clients.add(client)
+                scenario = scenarios[row["scenario"]["identity"]]
+                # Restrict repeated windows even across DS classes. No
+                # double counting of capture or benchmark evidence.
+                self._reserve(scenario.identity, stable_hash(("twin-case", client)),
+                              scenario.instrument, plan["campaign"], scenario.decision_ns,
+                              scenario.decision_ns+scenario.delay_ns+scenario.wait_ns)
+            self.execution_plans[pin] = payload
+            self.execution_campaigns.add(plan["campaign"])
+        elif schema == execution_memory.RESULT:
+            pin = digest(payload["memory_plan_sha256"])
+            execution_plan = self.execution_plans.get(pin)
+            if execution_plan is None or pin in self.execution_results:
+                raise ValueError("unregistered or finalized execution memory plan")
+            report, brokers, sources = execution_memory.verify_result(payload, execution_plan)
+            if brokers & self.execution_brokers or sources & (self.execution_sources | self.sources):
+                raise ValueError("execution memory observation reused")
+            self.execution_brokers.update(brokers)
+            self.execution_sources.update(sources)
+            self.sources.update(sources)
+            self.execution_results[pin] = report
+            clock = payload["archive_review"]["reviewed_ns"]
+        elif schema == PLAN_SCHEMA:
             cases, _ = validate_plan(payload)
             campaign = payload["campaign"]
             clock = payload["declared_freeze_ns"]
@@ -91,10 +173,13 @@ class Registry:
         elif schema == REPORT_SCHEMA:
             verify_result(payload)
             campaign = payload["campaign"]
+            if campaign in self.learning_campaigns and not self._resolving_learning:
+                raise ValueError("learning campaign must finalize through wrapper")
             clock = payload["as_of_ns"]
-            plan = self.plans.get(campaign)
-            if (plan is None or plan[0] != payload["plan_sha256"] or plan[1] != payload["case_count"]
-                    or plan[2] > clock or campaign in self.results):
+            registered_plan = self.plans.get(campaign)
+            if (registered_plan is None or registered_plan[0] != payload["plan_sha256"]
+                    or registered_plan[1] != payload["case_count"]
+                    or registered_plan[2] > clock or campaign in self.results):
                 raise ValueError("unregistered, changed, or already evaluated campaign")
             # Even incomplete results consume the campaign to prevent iterative
             # evaluation on the same holdout.
@@ -210,6 +295,10 @@ def verify(path: Path, expected: str) -> dict[str, Any]:
     return {"head": expected, "entries": count, "canonical_bytes": size,
             "dna_windows": registry.windows, "registered_campaigns": len(registry.plans),
             "evaluated_campaigns": len(registry.results), "reserved_sources": len(registry.sources),
+            "learning_claims": len(registry.claim_latest),
+            "learning_results": len(registry.learning_results),
+            "execution_memory_campaigns": len(registry.execution_plans),
+            "execution_memory_results": len(registry.execution_results),
             "source_authenticity_verified": False, "authorizes_orders": False}
 
 

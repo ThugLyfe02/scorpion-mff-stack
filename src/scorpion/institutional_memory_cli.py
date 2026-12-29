@@ -1,0 +1,129 @@
+"""Offline operator interface for durable research and execution learning memory."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+from . import institutional_execution_memory as execution_memory
+from . import institutional_learning_rules as learning_rules
+from .execution_meta_labels import _fields
+from .institutional_asset_catalog import catalog, claim_status, execution_profile
+from .institutional_asset_journal import _scan, append
+from .institutional_capture_spool import _object
+from .institutional_compounding_cli import execute
+from .institutional_evidence_vault import _read
+from .institutional_filings import MAX_NS
+from .market_asset_memory import _connect
+from .market_intelligence_assets import digest, integer
+from .paper_artifact_io import publish_private_artifact
+from .provenance import canonical_json, stable_hash
+
+
+def run(path: Path, expected: str, manifest: dict[str, Any], *,
+        as_of_ns: int) -> tuple[dict[str, Any], str]:
+    integer(as_of_ns, 1, MAX_NS)
+    if manifest.get("authority") != "RESEARCH_ONLY":
+        raise ValueError("memory manifest scope")
+    schema = manifest.get("schema")
+    base = {"schema", "authority"}
+    if schema in (learning_rules.PLAN, execution_memory.PLAN):
+        if schema == learning_rules.PLAN:
+            _, inner = learning_rules.validate_learning_plan(manifest)
+            freeze = inner["declared_freeze_ns"]
+        else:
+            inner, _ = execution_memory.validate_plan(manifest)
+            freeze = inner["frozen_ns"]
+        # Operator cannot register an already elapsed declared freeze via CLI.
+        # External timestamp witness still required for prospective claims.
+        if freeze != as_of_ns:
+            raise ValueError("memory registration requires declared freeze clock")
+        head = append(path, expected, manifest)
+        return {"schema": "scorpion.memory-registration.v1", "authority": "RESEARCH_ONLY",
+                "plan_sha256": stable_hash(manifest), "authorizes_orders": False}, head
+    if schema == "scorpion.learning-finalize-input.v1":
+        _fields(manifest, base | {"learning_plan_sha256", "evidence"})
+        pin = digest(manifest["learning_plan_sha256"])
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        plan = registry.learning_plans.get(pin)
+        if plan is None:
+            raise ValueError("memory learning plan not found")
+        result = learning_rules.resolve(plan, manifest["evidence"], as_of_ns)
+        return result, append(path, expected, result)
+    if schema == "scorpion.execution-memory-finalize-input.v1":
+        _fields(manifest, base | {"memory_plan_sha256", "observation", "captures",
+                                 "calibration_as_of_ns", "archive_review", "archive_signature"})
+        pin = digest(manifest["memory_plan_sha256"])
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        registered = registry.execution_plans.get(pin)
+        if registered is None:
+            raise ValueError("memory execution plan not found")
+        calibration_clock = integer(manifest["calibration_as_of_ns"], 1, as_of_ns)
+        integer(manifest["archive_review"]["reviewed_ns"], calibration_clock, as_of_ns)
+        calibration_manifest = {"schema": "scorpion.twin-calibration-input.v1",
+                                "authority": "RESEARCH_ONLY", "captures": manifest["captures"],
+                                "plan": registered["plan"], "plan_pin": registered["plan_pin"],
+                                "observation": manifest["observation"],
+                                "supervisor_key": registered["supervisor_key"],
+                                "observer_key": registered["observer_key"],
+                                "account_pin": registered["account_pin"]}
+        # Recompute from the original pinned capture journals, not an imported report.
+        report = execute(calibration_manifest, calibration_clock)
+        result = {"schema": execution_memory.RESULT, "authority": "RESEARCH_ONLY",
+                  "memory_plan_sha256": pin, "observation": manifest["observation"],
+                  "report": report, "archive_review": manifest["archive_review"],
+                  "archive_signature": manifest["archive_signature"]}
+        return result, append(path, expected, result)
+    if schema == "scorpion.learning-claim-status-input.v1":
+        _fields(manifest, base | {"proposed"})
+        return claim_status(path, expected, manifest["proposed"], as_of_ns=as_of_ns), expected
+    if schema == "scorpion.execution-profile-input.v1":
+        _fields(manifest, base | {"model_revision_sha256", "account_pin", "data_class"})
+        return execution_profile(path, expected, model_revision=manifest["model_revision_sha256"],
+                                 account_pin=manifest["account_pin"],
+                                 data_class=manifest["data_class"],
+                                 as_of_ns=as_of_ns), expected
+    if schema == "scorpion.asset-catalog-input.v1":
+        _fields(manifest, base)
+        return catalog(path, expected, as_of_ns=as_of_ns), expected
+    raise ValueError("unknown memory manifest")
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--journal", type=Path, required=True)
+    p.add_argument("--expected-head", required=True)
+    p.add_argument("--manifest", type=Path, required=True)
+    p.add_argument("--manifest-sha256", required=True)
+    p.add_argument("--as-of-ns", type=int, required=True)
+    p.add_argument("--out", type=Path, required=True)
+    args = p.parse_args()
+    receipt: dict[str, Any] = {"authorizes_orders": False}
+    try:
+        if args.out.exists() or args.out.is_symlink():
+            raise ValueError("memory output already exists")
+        raw = _read(args.manifest, 16 << 20, private=True)
+        if hashlib.sha256(raw).hexdigest() != digest(args.manifest_sha256):
+            raise ValueError("memory input pin mismatch")
+        result, head = run(args.journal, args.expected_head, _object(raw), as_of_ns=args.as_of_ns)
+        receipt.update(head=head, result_sha256=stable_hash(result))
+        try:
+            publish_private_artifact(args.out, canonical_json(result).encode(), limit=16 << 20)
+        except Exception:
+            print(canonical_json({**receipt, "status": "PUBLICATION_FAILED"}))
+            return 1
+        print(canonical_json({**receipt, "status": "MEMORY_COMPLETE"}))
+        return 0
+    except Exception:
+        print('{"status":"MEMORY_REFUSED","authorizes_orders":false}')
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
