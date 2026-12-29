@@ -41,7 +41,11 @@ transcript (whitespace is normalized, case is normalized):
 
     BUY TO OPEN ABC 100C 2027-01-15 @ 1.25
 
-This is a fictional example. An explicit ISO expiry, exact strike, C/P, and
+The labeled Options King format is also accepted when it is the entire transcript:
+
+    CALL / TICKER ABC / STRIKE $100 / EXP 2027-01-15 / CURRENT BID PRICE $1.25
+
+These are fictional examples. An explicit ISO expiry, exact strike, C/P, and
 premium are required; two OCR passes must agree exactly on every parsed field
 and every word must pass the confidence floor. The existing Options King
 message parser and existing eligibility overlay are consulted. Unsupported

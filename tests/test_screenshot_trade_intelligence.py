@@ -213,3 +213,15 @@ def test_png_bounds_and_tsv() -> None:
               "width\theight\tconf\ttext\n")
     result = screen.tsv_words((header+"5\t1\t1\t1\t1\t1\t0\t0\t10\t10\t95.0\tBUY\n").encode(), 20, 20)
     assert result[0]["confidence_ppm"] == 950_000
+
+
+def test_labeled_options_king_template_and_no_discretionary_suffix(fixture: Any) -> None:
+    p, keys = fixture
+    labeled = "CALL / TICKER ABC / STRIKE $100 / EXP 2027-01-15 / CURRENT BID PRICE $1.25"
+    entry = evidence(p, keys, text=labeled, second=TEXT)
+    r = screen.evaluate(p, entry)
+    assert r["candidate"] is not None and r["contract_key"] == "ABC|CALL|100|2027-01-15"
+    changed = evidence(p, keys, text=labeled+" IF IT BREAKS OUT")
+    assert screen.evaluate(p, changed)["candidate"] is None
+    partial = evidence(p, keys, text=labeled.replace("2027-01-15", "JAN 15"))
+    assert screen.evaluate(p, partial)["candidate"] is None

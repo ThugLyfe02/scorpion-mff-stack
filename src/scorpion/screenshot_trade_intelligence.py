@@ -43,6 +43,15 @@ CALL = re.compile(
     r"(?P<right>C|P) (?P<expiry>20[0-9]{2}-[0-9]{2}-[0-9]{2}) @ "
     r"\$?(?P<premium>[0-9]{1,5}(?:\.[0-9]{1,4})?)"
 )
+# Existing Options King text templates, but deliberately no inferred date, premium,
+# or discretionary suffix. Exact labels and separators are the only flexibility.
+TEMPLATE = re.compile(
+    r"(?P<right>CALL|PUT)\s*/?\s*TICKER\s*[:/]?\s*\$?(?P<ticker>[A-Z]{1,6})"
+    r"\s*/?\s*STRIKE\s*[:/]?\s*\$?(?P<strike>[0-9]{1,5}(?:\.[0-9]{1,3})?)"
+    r"\s*/?\s*EXP(?:IRY)?\s*[:/]?\s*(?P<expiry>20[0-9]{2}-[0-9]{2}-[0-9]{2})"
+    r"\s*/?\s*(?:CURRENT BID PRICE|PREMIUM PRICE)\s*[:/]?\s*"
+    r"\$?(?P<premium>(?:[0-9]{1,5}(?:\.[0-9]{1,4})?|\.[0-9]{1,4}))"
+)
 SNOWFLAKE = re.compile(r"[0-9]{16,22}")
 
 
@@ -220,7 +229,22 @@ def _parse(words: list[dict[str, Any]], *, minimum: int) -> re.Match[str] | None
     if not words or any(w["confidence_ppm"] < minimum for w in words):
         return None
     # Never repair a ticker, decimal point, expiration, or C/P character.
-    return CALL.fullmatch(" ".join(w["text"] for w in words).upper())
+    text = " ".join(w["text"] for w in words).upper()
+    direct = CALL.fullmatch(text)
+    if direct is not None:
+        return direct
+    template = TEMPLATE.fullmatch(text)
+    if template is None:
+        return None
+    # Canonicalize known syntax, not characters or numeric values inferred from pixels.
+    fields = template.groupdict()
+    right = "C" if fields["right"] == "CALL" else "P"
+    premium = fields["premium"]
+    if premium.startswith("."):
+        premium = "0"+premium
+    canonical = (f"BUY TO OPEN {fields['ticker']} {fields['strike']}{right} "
+                 f"{fields['expiry']} @ {premium}")
+    return CALL.fullmatch(canonical)
 
 
 def _timestamp(ns: int) -> datetime:
