@@ -330,4 +330,4 @@ def verify(entry: dict[str, Any], plan: dict[str, Any], parent: dict[str, Any],
             _hex(entry["signature"], 64), signing_bytes(review))
     except InvalidSignature as exc:
         raise ValueError("regret review signature") from exc
-    return report
+    return replayed
