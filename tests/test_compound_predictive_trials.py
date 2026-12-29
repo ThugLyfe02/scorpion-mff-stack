@@ -320,6 +320,7 @@ def test_settlement_uses_one_durable_lake():
         "settle-due",
         "execution-trials",
         "execution-genome",
+        "execution-truth",
         "predictive-trials",
         "predictive-health",
         "decision-attribution",

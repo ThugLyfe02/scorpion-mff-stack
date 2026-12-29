@@ -21,6 +21,8 @@ from .execution_genome import SOURCE as GENOME_SOURCE
 from .execution_genome import inventory as genome_inventory
 from .execution_trials import SOURCE as TRIAL_SOURCE
 from .execution_trials import inventory as trial_inventory
+from .execution_truth import SOURCE as TRUTH_SOURCE
+from .execution_truth import inventory as truth_inventory
 from .forward_exchange import KIND as FORWARD_KIND
 from .forward_exchange import inventory as forward_inventory
 from .ledger import GENESIS, IntegrityError, Lake, Record, canonical, digest
@@ -54,6 +56,7 @@ def inventory(
     reports: dict[str, dict[str, Any]] = {}
     trial_records: list[Record] = []
     genome_records: list[Record] = []
+    truth_records: list[Record] = []
     prediction_records: list[Record] = []
     health_records: list[Record] = []
     attribution_records: list[Record] = []
@@ -90,6 +93,8 @@ def inventory(
                 attribution_records.append(r)
             if b["source"] == HEALTH_SOURCE:
                 health_records.append(r)
+            if b["source"] == TRUTH_SOURCE:
+                truth_records.append(r)
             if b["source"] == GENOME_SOURCE:
                 genome_records.append(r)
             if b["source"] == TRIAL_SOURCE:
@@ -195,6 +200,7 @@ def inventory(
         "research_observatory": compare_campaigns(comparable),
         "prospective_execution_trials": trial_inventory(tuple(trial_records)),
         "liquidity_execution_genome": genome_inventory(genome_records),
+        "independent_execution_truth": truth_inventory(truth_records, reports),
         "prospective_predictive_trials": prediction_inventory(prediction_records),
         "predictive_health": health_inventory(prediction_records, health_records),
         "decision_attribution": attribution_inventory(prediction_records, attribution_records),
