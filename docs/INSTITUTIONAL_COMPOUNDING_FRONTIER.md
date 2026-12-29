@@ -89,3 +89,16 @@ independently supervised prospective campaign. The new diagnostics do not
 replace that operational evidence. Existing counterfactual regret remains
 execution-case-based; dynamic multi-asset counterfactual liquidation and
 validated cross-system production ingestion are still separate milestones.
+
+## Paired portfolio counterfactuals
+
+`scorpion.solvency-counterfactual-input.v1` accepts the same signed baseline
+and at most 16 complete hypothetical static reductions. Alternatives cannot
+add positions, increase sizes or flip signs. Explicit unwind costs are
+charged against the hypothetical initial cash; futures start from the same
+variation-settled mark. All alternatives share the original scenario marks,
+financing and per-unit stress assumptions. For each step the report exposes
+paired margin-headroom deltas and the worst such delta. It does not select
+a winning strategy, rank executable trades, or represent fills. Alternative
+cash and positions are hypothetical despite the signed base; if baseline
+reconciliation fails, no paired output is emitted.

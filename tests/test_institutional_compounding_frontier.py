@@ -198,6 +198,31 @@ class TestSolvency(unittest.TestCase):
         self.assertIn("DUPLICATE_SCENARIO_PATH", r["flags"])
         self.assertIn("INSUFFICIENT_ADVERSE_SCENARIO_COVERAGE", r["flags"])
 
+    def test_paired_hypothetical_reduction_uses_same_marks_and_fee(self) -> None:
+        m = {"schema": solvency.COMPARE_INPUT, "authority": "RESEARCH_ONLY",
+             "baseline": self.manifest(),
+             "alternatives": [{"alternative": "f"*32, "reductions": [
+                 {"instrument": r["instrument"], "remaining_quantity": 0,
+                  "unwind_cost_per_unit_microusd": 1} for r in self.positions]}]}
+        result = solvency.compare(m, head=GENESIS, as_of_ns=10)
+        alternative = result["alternatives"][0]
+        self.assertEqual(alternative["initial_declared_unwind_cost_microusd"], 13)
+        first = alternative["paths"][0]["path"][0]
+        self.assertEqual(Fraction(**first["hypothetical_equity_microusd"]), 2477)
+        self.assertEqual(Fraction(**first["paired_headroom_delta_microusd"]), 750)
+        self.assertFalse(result["authorizes_orders"])
+        m["alternatives"][0]["reductions"][1]["remaining_quantity"] = 1
+        with self.assertRaises(ValueError):
+            solvency.compare(m, head=GENESIS, as_of_ns=10)
+
+    def test_counterfactual_refuses_unreconciled_base(self) -> None:
+        m = {"schema": solvency.COMPARE_INPUT, "authority": "RESEARCH_ONLY",
+             "baseline": self.manifest({"cash_microusd": 99}),
+             "alternatives": [{"alternative": "f"*32, "reductions": []}]}
+        r = solvency.compare(m, head=GENESIS, as_of_ns=10)
+        self.assertEqual(r["status"], "BASE_RECONCILIATION_REQUIRED")
+        self.assertEqual(r["alternatives"], [])
+
     def test_signature_freshness_scenario_binding(self) -> None:
         m = self.manifest()
         m["broker_snapshot"]["payload"]["cash_microusd"] += 1

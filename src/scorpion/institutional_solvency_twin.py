@@ -236,3 +236,103 @@ def _report(manifest: dict[str, Any], head: str, clock: int, blockers: list[str]
               "derivative_price_model_verified": False, "authorizes_orders": False,
               "certifies_capital_preservation": False}
     return {**output, "report_sha256": stable_hash(output)}
+
+
+COMPARE_INPUT = "scorpion.solvency-counterfactual-input.v1"
+
+
+def compare(manifest: dict[str, Any], *, head: str, as_of_ns: int) -> dict[str, Any]:
+    """Paired hypothetical static reductions, never an order or recommendation.
+
+    Both paths use the exact same baseline scenario marks and financing; the
+    alternative pays explicit hypothetical unwind fees at the initial marks.
+    This is intentionally not an optimized or dynamic liquidation strategy.
+    """
+    _fields(manifest, {"schema", "authority", "baseline", "alternatives"})
+    if (manifest["schema"], manifest["authority"]) != (COMPARE_INPUT, "RESEARCH_ONLY"):
+        raise ValueError("counterfactual scope")
+    baseline = manifest["baseline"]
+    base_report = assess(baseline, head=head, as_of_ns=as_of_ns)
+    alternatives = manifest["alternatives"]
+    if not isinstance(alternatives, list) or not 1 <= len(alternatives) <= 16:
+        raise ValueError("counterfactual alternative roster")
+    outputs = []
+    if base_report["reconciled_declared_snapshots"]:
+        signed = baseline["broker_snapshot"]["payload"]
+        book = {r["instrument"]: r for r in signed["positions"]}
+        seen: set[str] = set()
+        for alternative in alternatives:
+            _fields(alternative, {"alternative", "reductions"})
+            ident = opaque(alternative["alternative"])
+            reductions = alternative["reductions"]
+            if ident in seen or not isinstance(reductions, list) or len(reductions) != len(book):
+                raise ValueError("counterfactual unique complete alternative")
+            seen.add(ident)
+            proposed: dict[str, int] = {}
+            cash = signed["cash_microusd"]
+            initial_friction = 0
+            for row in reductions:
+                _fields(row, {"instrument", "remaining_quantity",
+                              "unwind_cost_per_unit_microusd"})
+                name = symbol(row["instrument"])
+                if name in proposed or name not in book:
+                    raise ValueError("counterfactual foreign or duplicate instrument")
+                position = book[name]
+                q = position["quantity"]
+                retained = integer(row["remaining_quantity"], min(q, 0), max(q, 0))
+                cost = integer(row["unwind_cost_per_unit_microusd"], 0, BOUND)
+                initial_friction += abs(q-retained)*cost
+                if position["asset_class"] != "FUTURE":
+                    cash += (q-retained)*position["multiplier"]*position["mark_microusd"]
+                proposed[name] = retained
+            if list(proposed) != sorted(book):
+                raise ValueError("counterfactual canonical reduction order")
+            if all(q == book[n]["quantity"] for n, q in proposed.items()):
+                raise ValueError("counterfactual unchanged portfolio")
+            cash -= initial_friction
+            paths = []
+            worst = None
+            for scenario, baseline_path in zip(baseline["scenarios"], base_report["scenarios"],
+                                               strict=True):
+                steps = []
+                for step, reference in zip(scenario["steps"], baseline_path["path"], strict=True):
+                    equity = Fraction(cash-step["cumulative_financing_microusd"])
+                    margin = Fraction()
+                    friction = Fraction()
+                    for shock in step["marks"]:
+                        name = shock["instrument"]
+                        position = book[name]
+                        retained = proposed[name]
+                        p = shock["mark_microusd"]
+                        base_mark = position["mark_microusd"]
+                        equity += retained*position["multiplier"]*(
+                            p-base_mark if position["asset_class"] == "FUTURE" else p)
+                        margin += abs(retained)*shock["maintenance_per_unit_microusd"]
+                        available = min(abs(retained), shock["liquidatable_quantity"])
+                        friction += available*shock["liquidation_cost_per_unit_microusd"]
+                        friction += (abs(retained)-available)*shock[
+                            "residual_haircut_per_unit_microusd"]
+                    adjusted = equity-friction
+                    headroom = adjusted-margin
+                    ref_value = Fraction(**reference["margin_headroom_microusd"])
+                    improvement = headroom-ref_value
+                    worst = improvement if worst is None else min(worst, improvement)
+                    steps.append({"elapsed_ns": step["elapsed_ns"],
+                                  "hypothetical_equity_microusd": _json_fraction(equity),
+                                  "hypothetical_liquidation_equity_microusd":
+                                  _json_fraction(adjusted),
+                                  "hypothetical_margin_headroom_microusd": _json_fraction(headroom),
+                                  "paired_headroom_delta_microusd": _json_fraction(improvement)})
+                paths.append({"scenario": scenario["scenario"], "path": steps})
+            outputs.append({"alternative": ident, "initial_declared_unwind_cost_microusd":
+                            initial_friction, "paths": paths,
+                            "worst_paired_headroom_delta_microusd": _json_fraction(worst)})
+    report = {"schema": "scorpion.solvency-counterfactual-report.v1", "authority": "RESEARCH_ONLY",
+              "journal_head": head, "as_of_ns": as_of_ns, "input_sha256": stable_hash(manifest),
+              "baseline_report_sha256": base_report["report_sha256"],
+              "data_class": base_report["data_class"], "baseline_flags": base_report["flags"],
+              "alternatives": outputs, "alternative_source": "HYPOTHETICAL_STATIC_REDUCTION",
+              "status": "PAIRED_DIAGNOSTICS_ONLY" if outputs else "BASE_RECONCILIATION_REQUIRED",
+              "actual_unwind_execution_verified": False, "ranking_authorizes_orders": False,
+              "authorizes_orders": False, "certifies_capital_preservation": False}
+    return {**report, "report_sha256": stable_hash(report)}

@@ -49,7 +49,8 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
         raise ValueError("memory manifest scope")
     schema = manifest.get("schema")
     base = {"schema", "authority"}
-    if schema in (frontier.CAPACITY_INPUT, frontier.GENEALOGY_INPUT, solvency.INPUT):
+    if schema in (frontier.CAPACITY_INPUT, frontier.GENEALOGY_INPUT, solvency.INPUT,
+                  solvency.COMPARE_INPUT):
         with closing(_connect(path)) as db, db:
             db.execute("BEGIN")
             _, _, registry = _scan(db, expected)
@@ -57,6 +58,8 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
             raise ValueError("institutional research clock regression")
         if schema == solvency.INPUT:
             return solvency.assess(manifest, head=expected, as_of_ns=as_of_ns), expected
+        if schema == solvency.COMPARE_INPUT:
+            return solvency.compare(manifest, head=expected, as_of_ns=as_of_ns), expected
         if schema == frontier.CAPACITY_INPUT:
             return frontier.capacity(registry, manifest, head=expected, as_of_ns=as_of_ns), expected
         return frontier.genealogy(registry, manifest, head=expected, as_of_ns=as_of_ns), expected
