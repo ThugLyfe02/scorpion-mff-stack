@@ -6,8 +6,10 @@ archive of the original reviewed envelope bytes, independent of SQLite page
 layout, and restores a new journal only after complete cryptographic replay.
 
 No market-data redistribution, order authority, source authentication or
-deletion authority. Local files are owner-only and plaintext; encrypt backups
-using an approved external key-management/backup system before remote storage.
+deletion authority. Local base archives are owner-only and plaintext. The optional
+[authenticated encrypted backup codec](INSTITUTIONAL_ENCRYPTED_BACKUP.md)
+can protect off-host copies; key provisioning, transport and storage still
+require an approved external system.
 
 ## Trust and rollover
 

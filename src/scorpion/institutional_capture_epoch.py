@@ -13,7 +13,7 @@ import tempfile
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Protocol
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -161,42 +161,62 @@ def export(path: Path, destination: Path, policy: dict[str, Any], signed: dict[s
     return _receipt(policy, seal, expected_seal)
 
 
-def _line(handle: BinaryIO, limit: int) -> bytes:
+class _ArchiveReader(Protocol):
+    def read(self, size: int = -1, /) -> bytes: ...
+    def readline(self, size: int = -1, /) -> bytes: ...
+
+
+def _line(handle: _ArchiveReader, limit: int) -> bytes:
     raw = handle.readline(limit+2)
     if len(raw) < 2 or len(raw) > limit+1 or not raw.endswith(b"\n"):
         raise ValueError("truncated or oversized epoch record")
     return raw[:-1]
 
 
-def _consume(path: Path, *, expected_seal: str, witness_key: str, as_of_ns: int,
-             start: Callable[[dict[str, Any], str], None] | None = None,
-             insert: Callable[[int, str, bytes], None] | None = None) -> dict[str, Any]:
+def _open_archive(path: Path) -> BinaryIO:
     _private_directory(path.parent)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as handle:
+    handle = os.fdopen(fd, "rb")
+    try:
         info = os.fstat(handle.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
                 or info.st_mode & 0o077 or info.st_nlink != 1):
             raise ValueError("private regular epoch archive required")
-        header = _object(_line(handle, MAX_HEADER))
-        _fields(header, {"schema", "policy", "seal"})
-        if header["schema"] != FORMAT:
-            raise ValueError("epoch archive format")
-        policy, signed = header["policy"], header["seal"]
-        seal = _seal(policy, signed, expected_seal=expected_seal, witness_key=witness_key,
-                     as_of_ns=as_of_ns)
-        state = _Replay(policy)
-        if start is not None:
-            start(policy, seal["policy_sha256"])
-        for _ in range(seal["segments"]):
-            raw = _line(handle, MAX_SEGMENT_BYTES)
-            state.add(_object(raw), seal["sealed_ns"])
-            if insert is not None:
-                insert(state.segments, state.head, raw)
-        if handle.read(1):
-            raise ValueError("unexpected epoch trailing bytes")
-        _match(policy, seal, state.report())
+    except BaseException:
+        handle.close()
+        raise
+    return handle
+
+
+def _consume_handle(handle: _ArchiveReader, *, expected_seal: str, witness_key: str, as_of_ns: int,
+                    start: Callable[[dict[str, Any], str], None] | None = None,
+                    insert: Callable[[int, str, bytes], None] | None = None) -> dict[str, Any]:
+    header = _object(_line(handle, MAX_HEADER))
+    _fields(header, {"schema", "policy", "seal"})
+    if header["schema"] != FORMAT:
+        raise ValueError("epoch archive format")
+    policy, signed = header["policy"], header["seal"]
+    seal = _seal(policy, signed, expected_seal=expected_seal, witness_key=witness_key,
+                 as_of_ns=as_of_ns)
+    state = _Replay(policy)
+    if start is not None:
+        start(policy, seal["policy_sha256"])
+    for _ in range(seal["segments"]):
+        raw = _line(handle, MAX_SEGMENT_BYTES)
+        state.add(_object(raw), seal["sealed_ns"])
+        if insert is not None:
+            insert(state.segments, state.head, raw)
+    if handle.read(1):
+        raise ValueError("unexpected epoch trailing bytes")
+    _match(policy, seal, state.report())
     return _receipt(policy, seal, expected_seal)
+
+
+def _consume(path: Path, *, expected_seal: str, witness_key: str,
+             as_of_ns: int) -> dict[str, Any]:
+    with _open_archive(path) as handle:
+        return _consume_handle(handle, expected_seal=expected_seal,
+                               witness_key=witness_key, as_of_ns=as_of_ns)
 
 
 def verify_archive(path: Path, *, expected_seal: str, witness_key: str,
@@ -207,6 +227,13 @@ def verify_archive(path: Path, *, expected_seal: str, witness_key: str,
 def restore(path: Path, destination: Path, *, expected_seal: str, witness_key: str,
             as_of_ns: int) -> dict[str, Any]:
     """Reconstruct into a new private journal; publish only after complete replay."""
+    with _open_archive(path) as handle:
+        return _restore_handle(handle, destination, expected_seal=expected_seal,
+                               witness_key=witness_key, as_of_ns=as_of_ns)
+
+
+def _restore_handle(handle: _ArchiveReader, destination: Path, *, expected_seal: str,
+                    witness_key: str, as_of_ns: int) -> dict[str, Any]:
     _private_directory(destination.parent)
     if destination.exists() or destination.is_symlink():
         raise FileExistsError("restore destination exists")
@@ -215,9 +242,9 @@ def restore(path: Path, destination: Path, *, expected_seal: str, witness_key: s
     with tempfile.TemporaryDirectory(prefix=".epoch-restore-", dir=destination.parent) as name:
         temporary = Path(name)/"capture.db"
         with closing(sqlite_holder := _RestoreWriter(temporary)):
-            receipt = _consume(path, expected_seal=expected_seal, witness_key=witness_key,
-                               as_of_ns=as_of_ns, start=sqlite_holder.start,
-                               insert=sqlite_holder.insert)
+            receipt = _consume_handle(handle, expected_seal=expected_seal, witness_key=witness_key,
+                                      as_of_ns=as_of_ns, start=sqlite_holder.start,
+                                      insert=sqlite_holder.insert)
             sqlite_holder.finish(receipt)
         fd = os.open(temporary, os.O_RDONLY | os.O_NOFOLLOW)
         try:

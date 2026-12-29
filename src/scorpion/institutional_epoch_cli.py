@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from . import institutional_capture_epoch as epoch
+from . import institutional_encrypted_backup as backup
 from .execution_meta_labels import _fields
 from .institutional_capture_checkpoint import _private_directory
 from .institutional_capture_spool import _object
@@ -49,6 +50,25 @@ def execute(manifest: dict[str, Any], as_of_ns: int) -> dict[str, Any]:
         return epoch.restore(Path(manifest["archive"]), Path(manifest["destination"]),
                              expected_seal=manifest["expected_seal"],
                              witness_key=manifest["witness_key"], as_of_ns=as_of_ns)
+    if schema == "scorpion.capture-epoch-encrypt-input.v1":
+        _fields(manifest, base | keys | {"archive", "destination", "key_file"})
+        return backup.encrypt(Path(manifest["archive"]), Path(manifest["destination"]),
+                              Path(manifest["key_file"]), expected_seal=manifest["expected_seal"],
+                              witness_key=manifest["witness_key"], as_of_ns=as_of_ns)
+    if schema in ("scorpion.capture-epoch-encrypted-verify-input.v1",
+                  "scorpion.capture-epoch-encrypted-restore-input.v1"):
+        required = base | keys | {"archive", "key_file", "expected_backup"}
+        if schema == "scorpion.capture-epoch-encrypted-verify-input.v1":
+            _fields(manifest, required)
+            return backup.verify(Path(manifest["archive"]), Path(manifest["key_file"]),
+                                 expected_backup=manifest["expected_backup"],
+                                 expected_seal=manifest["expected_seal"],
+                                 witness_key=manifest["witness_key"], as_of_ns=as_of_ns)
+        _fields(manifest, required | {"destination"})
+        return backup.restore(Path(manifest["archive"]), Path(manifest["destination"]),
+                              Path(manifest["key_file"]), expected_backup=manifest["expected_backup"],
+                              expected_seal=manifest["expected_seal"],
+                              witness_key=manifest["witness_key"], as_of_ns=as_of_ns)
     if schema == "scorpion.capture-epoch-chain-input.v1":
         _fields(manifest, base | {"archives", "expected_tip", "witness_key"})
         rows = manifest["archives"]
