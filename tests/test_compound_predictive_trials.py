@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from test_compound_registered_evidence import P, event, pulses, quote, reg
 
+from scorpion.compound import decision_attribution as attribution
 from scorpion.compound import predictive_health as health
 from scorpion.compound import predictive_model as model
 from scorpion.compound import predictive_trials as trials
@@ -138,6 +139,9 @@ def test_actual_ledger_prospective_receipts_and_late_miss(tmp_path, monkeypatch)
     assert plan["discovery"]["model"]["name"] == "CONTEXT_CALIBRATION"
     monitor = health.run_due(lake, now=windows[0][0] - timedelta(seconds=20))
     assert monitor["new_enrollments"] == 1 and monitor["pending"] == 1
+    assert (
+        attribution.run_due(lake, now=windows[0][0] - timedelta(seconds=10))["new_enrollments"] == 1
+    )
     replay(lake, windows, 4, "test", predict=True, miss_first=True, reverse=True)
     settle(lake, holdout, now=close)
     score = trials.score(lake, holdout, now=close + timedelta(seconds=1))
@@ -162,6 +166,12 @@ def test_actual_ledger_prospective_receipts_and_late_miss(tmp_path, monkeypatch)
     assert latest["actual_fill_claim"] is False
     assert health.run_due(lake, now=close + timedelta(seconds=4))["new_assessments"] == 0
     assert inventory(lake)["predictive_health"]["scopes"] == monitor["scopes"]
+    audit = attribution.run_due(lake, now=close + timedelta(seconds=5))
+    assert audit["new_scores"] == 1
+    assert audit["campaigns"][0]["summary"]["decision_counts"]["UNKNOWN_DECISION"] == 1
+    assert audit["campaigns"][0]["summary"]["status"] == "INSUFFICIENT_JOINT_SUPPORT"
+    assert attribution.run_due(lake, now=close + timedelta(seconds=6))["new_scores"] == 0
+    assert inventory(lake)["decision_attribution"]["campaigns"] == audit["campaigns"]
     monkeypatch.setattr(model, "FOLLOW_THRESHOLD", 0.8)
     with pytest.raises(IntegrityError, match="recipe"):
         trials.score(lake, holdout)
@@ -228,6 +238,9 @@ def test_production_threshold_joint_direction_and_execution_replication(tmp_path
     plan = trials.freeze(lake, holdout, now=windows[0][0] - timedelta(seconds=30))
     assert plan["discovery"]["model"]["name"] == "CONTEXT_CALIBRATION"
     assert health.run_due(lake, now=windows[0][0] - timedelta(seconds=20))["new_enrollments"] == 1
+    assert (
+        attribution.run_due(lake, now=windows[0][0] - timedelta(seconds=10))["new_enrollments"] == 1
+    )
     assert reconstruct(windows, 12, "holdout", predict=True) == 60
     settle(lake, holdout, now=end)
     result = trials.score(lake, holdout, now=end + timedelta(seconds=1))
@@ -240,4 +253,49 @@ def test_production_threshold_joint_direction_and_execution_replication(tmp_path
     monitor = health.run_due(lake, now=end + timedelta(seconds=2))
     assert monitor["new_assessments"] == 1
     assert monitor["scopes"][0]["latest"]["status"] == "DESCRIPTIVE_HEALTHY"
+    audit = attribution.run_due(lake, now=end + timedelta(seconds=3))["campaigns"][0]["summary"]
+    assert audit["decision_counts"]["AVOIDED_LOSS"] == 30
+    assert audit["bounds_bps"]["selection_effect"] == [25, 25]
+    assert audit["bounds_bps"]["joint_effect"] == [25, 25]
+    assert audit["joint_identified"] == 60
+    assert audit["status"] == "JOINT_MODELED_BENEFIT"
+    assert audit["leave_one_session_out_joint_bounds_bps"] == [25, 25]
     assert not result["execution_authority"] and not result["promotion_authority"]
+
+
+def test_joint_effect_bounds_preserve_shared_unknown_mark():
+    # A followed delayed entry has zero selection effect even if its value is missing.
+    assert attribution.effects(10.0, None, True)["selection_effect"] == [0.0, 0.0]
+    # An abstention makes the final policy exactly zero: unknown slow value cancels.
+    a = attribution.effects(10.0, None, False)
+    assert a["joint_effect"] == [-10.0, -10.0]
+    assert a["delay_effect"] == [-60.0, 40.0]
+    assert a["selection_effect"] == [-50.0, 50.0]
+    assert a["retrospective_regret"] == [0.0, 50.0]
+    assert attribution.effects(None, None, None)["joint_effect"] == [-100.0, 100.0]
+    # A good selective policy can still lose to the earlier canonical benchmark.
+    b = attribution.effects(40.0, -30.0, False)
+    assert b["selection_effect"] == [30.0, 30.0]
+    assert b["joint_effect"] == [-40.0, -40.0]
+
+
+def test_settlement_uses_one_durable_lake():
+    import shlex
+    from pathlib import Path
+
+    service = Path(__file__).resolve().parents[1] / "deploy/research/scorpion-research-settle.service"
+    commands = [
+        shlex.split(line.split("=", 1)[1])
+        for line in service.read_text().splitlines()
+        if line.startswith("ExecStart=")
+    ]
+    assert {c[1] for c in commands} == {
+        "settle-due",
+        "execution-trials",
+        "predictive-trials",
+        "predictive-health",
+        "decision-attribution",
+    }
+    assert {c[c.index("--lake") + 1] for c in commands} == {
+        "/var/lib/scorpion-research/evidence.sqlite"
+    }

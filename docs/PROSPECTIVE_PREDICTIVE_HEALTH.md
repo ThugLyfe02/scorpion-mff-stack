@@ -36,5 +36,5 @@ and risk contracts remain unchanged.
 
 Run manually:
 ```sh
-scorpion-compound-ops predictive-health --lake /var/lib/scorpion-research/evidence.sql --limit 10
+scorpion-compound-ops predictive-health --lake /var/lib/scorpion-research/evidence.sqlite --limit 10
 ```
