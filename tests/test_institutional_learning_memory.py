@@ -8,7 +8,12 @@ from test_institutional_compounding_pipeline import S, T, calibration_fixture, c
 
 from scorpion import institutional_execution_memory as em
 from scorpion import institutional_learning_rules as lr
-from scorpion.institutional_asset_catalog import catalog, claim_status, execution_profile
+from scorpion.institutional_asset_catalog import (
+    catalog,
+    claim_status,
+    execution_profile,
+    execution_regime_profile,
+)
 from scorpion.institutional_asset_journal import append, export, initialize, verify
 from scorpion.institutional_compounding_cli import execute
 from scorpion.institutional_memory_cli import run
@@ -218,9 +223,17 @@ def test_execution_profile_multiple_cohorts_and_no_favorable_subset(tmp_path: Pa
         _, head = run(path, head, manifest, as_of_ns=T+1001+shift)
         profile = execution_profile(path, head, model_revision="d"*64, account_pin="a"*64,
                                     data_class="SYNTHETIC", as_of_ns=T+1001+shift)
+        strata = execution_regime_profile(path, head, model_revision="d"*64, account_pin="a"*64,
+                                          data_class="SYNTHETIC", as_of_ns=T+1001+shift)["strata"]
+        assert len(strata) == 1
+        assert strata[0]["cohorts"] == i+1
+        assert strata[0]["configured_delay_bucket"] == "SUB_MILLISECOND"
         if i == 2:
+            assert strata[0]["equal_cohort_mean_distance"] == {"numerator": 1, "denominator": 5}
             assert profile["equal_cohort_mean_sensitivity_distance"] == {
                 "numerator": 1, "denominator": 5}
         if i == 3:
+            assert strata[0]["equal_cohort_mean_distance"] is None
+            assert strata[0]["comparable_cases"] == 19
             assert profile["incomplete_cohorts"] == 1
             assert profile["equal_cohort_mean_sensitivity_distance"] is None

@@ -166,3 +166,77 @@ def catalog(path: Path, expected: str, *, as_of_ns: int) -> dict[str, Any]:
               "source_authenticity_verified": False, "certifies_performance": False,
               "authorizes_orders": False, "authorizes_model_promotion": False}
     return {**report, "report_sha256": stable_hash(report)}
+
+
+def execution_regime_profile(path: Path, expected: str, *, model_revision: str,
+                             account_pin: str, data_class: str,
+                             as_of_ns: int) -> dict[str, Any]:
+    """Fixed execution-context strata, not inferred market volatility regimes.
+
+    Separate mode, instrument, side and configured delay bucket. Use all signed
+    planned cases, including missing/rejected cases. No custom filters or
+    post-hoc bucket choices. Incomplete account-level reconciliation blocks
+    every stratum in the associated campaign.
+    """
+    digest(model_revision)
+    digest(account_pin)
+    integer(as_of_ns, 1, MAX_NS)
+    if data_class not in ("SYNTHETIC", "DECLARED_EXTERNAL_PAPER"):
+        raise ValueError("execution profile evidence class")
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN")
+        _, _, registry = _scan(db, expected)
+    if as_of_ns < registry.last_clock:
+        raise ValueError("profile clock regression")
+    strata: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
+    for pin, entry in registry.execution_plans.items():
+        plan = entry["plan"]["payload"]
+        if (entry["model_revision_sha256"], entry["account_pin"], plan["data_class"]) != (
+                model_revision, account_pin, data_class):
+            continue
+        result = registry.execution_results.get(pin)
+        observed = {} if result is None else {r["case"]: r for r in result["rows"]}
+        campaign: dict[tuple[str, str, str, str], list[Fraction | None]] = {}
+        for planned in plan["cases"]:
+            scenario = planned["scenario"]
+            delay = scenario["delay_ns"]
+            bucket = ("SUB_MILLISECOND" if delay < 10**6 else
+                      "MILLISECOND_TO_100MS" if delay < 10**8 else "100MS_OR_MORE")
+            key = (scenario["instrument"], planned["mode"], scenario["side"], bucket)
+            row = observed.get(scenario["identity"])
+            distance = None if row is None else row["distance_from_sensitivity_fraction"]
+            error = None if distance is None else Fraction(
+                distance["numerator"], distance["denominator"])
+            campaign.setdefault(key, []).append(error)
+        for key, errors in campaign.items():
+            numeric = [e for e in errors if e is not None]
+            complete = (result is not None and len(numeric) == len(errors)
+                        and "DECLARED_ACCOUNT_NOT_FLAT" not in result["blockers"])
+            strata.setdefault(key, []).append({
+                "planned_cases": len(errors), "comparable_cases": len(numeric),
+                "complete": complete, "mean": sum(numeric, Fraction())/len(numeric)
+                if complete else None})
+    rows = []
+    for key, campaigns in sorted(strata.items()):
+        complete_count = sum(c["complete"] for c in campaigns)
+        # Each cohort must contribute comparable evidence; no single-session
+        # sample can dominate the reported mean. Low-count strata abstain.
+        ready = (len(campaigns) >= MIN_COHORTS and complete_count == len(campaigns)
+                 and sum(c["planned_cases"] for c in campaigns) >= MIN_DISCLOSURE_COUNT)
+        means = [c["mean"] for c in campaigns if c["mean"] is not None]
+        rows.append({"instrument": key[0], "mode": key[1], "side": key[2],
+                     "configured_delay_bucket": key[3], "cohorts": len(campaigns),
+                     "complete_cohorts": complete_count,
+                     "planned_cases": sum(c["planned_cases"] for c in campaigns),
+                     "comparable_cases": sum(c["comparable_cases"] for c in campaigns),
+                     "equal_cohort_mean_distance":
+                     _fraction(sum(means, Fraction())/len(means)) if ready else None,
+                     "status": "COMPLETE_DECLARED_DIAGNOSTIC" if ready else "ABSTAIN_INCOMPLETE"})
+    report = {"schema": "scorpion.execution-regime-profile.v1", "authority": "RESEARCH_ONLY",
+              "journal_head": expected, "as_of_ns": as_of_ns, "data_class": data_class,
+              "model_revision_sha256": model_revision, "account_pin": account_pin,
+              "strata": rows, "market_regime_verified": False, "empirical_fills_verified": False,
+              "authorizes_orders": False, "authorizes_training": False,
+              "authorizes_redistribution": False, "authorizes_model_promotion": False,
+              "certifies_performance": False}
+    return {**report, "report_sha256": stable_hash(report)}

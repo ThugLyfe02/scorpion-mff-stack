@@ -9,8 +9,14 @@ from typing import Any
 
 from . import institutional_execution_memory as execution_memory
 from . import institutional_learning_rules as learning_rules
+from . import institutional_research_portfolio as portfolio
 from .execution_meta_labels import _fields
-from .institutional_asset_catalog import catalog, claim_status, execution_profile
+from .institutional_asset_catalog import (
+    catalog,
+    claim_status,
+    execution_profile,
+    execution_regime_profile,
+)
 from .institutional_asset_journal import _scan, append
 from .institutional_capture_spool import _object
 from .institutional_compounding_cli import execute
@@ -29,6 +35,27 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
         raise ValueError("memory manifest scope")
     schema = manifest.get("schema")
     base = {"schema", "authority"}
+    if schema in (portfolio.POLICY, portfolio.RESERVE, portfolio.SETTLE):
+        if schema == portfolio.POLICY:
+            clock = manifest["frozen_ns"]
+        elif schema == portfolio.RESERVE:
+            clock = manifest["learning_plan"]["benchmark_plan"]["declared_freeze_ns"]
+        else:
+            clock = manifest["receipt"]["metered_ns"]
+        if clock != as_of_ns:
+            raise ValueError("portfolio manifest clock mismatch")
+        head = append(path, expected, manifest)
+        return {"schema": "scorpion.portfolio-admission.v1", "authority": "RESEARCH_ONLY",
+                "payload_sha256": stable_hash(manifest), "authorizes_orders": False}, head
+    if schema == "scorpion.research-portfolio-report-input.v1":
+        _fields(manifest, base)
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if as_of_ns < registry.last_clock:
+            raise ValueError("portfolio clock regression")
+        return registry.portfolio.report(registry.learning_plans, registry.learning_results,
+                                         as_of_ns=as_of_ns, head=expected), expected
     if schema in (learning_rules.PLAN, execution_memory.PLAN):
         if schema == learning_rules.PLAN:
             _, inner = learning_rules.validate_learning_plan(manifest)
@@ -83,6 +110,12 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
     if schema == "scorpion.learning-claim-status-input.v1":
         _fields(manifest, base | {"proposed"})
         return claim_status(path, expected, manifest["proposed"], as_of_ns=as_of_ns), expected
+    if schema == "scorpion.execution-regime-profile-input.v1":
+        _fields(manifest, base | {"model_revision_sha256", "account_pin", "data_class"})
+        return execution_regime_profile(
+            path, expected, model_revision=manifest["model_revision_sha256"],
+            account_pin=manifest["account_pin"], data_class=manifest["data_class"],
+            as_of_ns=as_of_ns), expected
     if schema == "scorpion.execution-profile-input.v1":
         _fields(manifest, base | {"model_revision_sha256", "account_pin", "data_class"})
         return execution_profile(path, expected, model_revision=manifest["model_revision_sha256"],

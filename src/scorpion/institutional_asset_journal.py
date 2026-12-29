@@ -17,6 +17,7 @@ from typing import Any
 
 from . import institutional_execution_memory as execution_memory
 from . import institutional_learning_rules as learning_rules
+from . import institutional_research_portfolio as portfolio
 from .execution_meta_labels import _fields, _unique_json
 from .institutional_benchmark import PLAN_SCHEMA, REPORT_SCHEMA, validate_plan, verify_result
 from .institutional_evidence_atlas import HORIZONS
@@ -42,6 +43,7 @@ def initialize(path: Path) -> None:
 
 class Registry:
     def __init__(self) -> None:
+        self.portfolio = portfolio.Portfolio()
         self.identities: set[str] = set()
         self.sources: set[str] = set()
         self.intervals: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
@@ -89,7 +91,14 @@ class Registry:
 
     def consume(self, payload: dict[str, Any]) -> None:
         schema = payload.get("schema")
-        if schema == learning_rules.PLAN:
+        if schema == portfolio.POLICY:
+            clock = self.portfolio.register(payload)
+        elif schema == portfolio.RESERVE:
+            clock = self.portfolio.reserve(payload, self.learning_plans, self.learning_results)
+            self.consume(payload["learning_plan"])
+        elif schema == portfolio.SETTLE:
+            clock = self.portfolio.settle(payload, self.learning_results)
+        elif schema == learning_rules.PLAN:
             claim, benchmark = learning_rules.validate_learning_plan(payload)
             clock = benchmark["declared_freeze_ns"]
             pin = stable_hash(payload)
