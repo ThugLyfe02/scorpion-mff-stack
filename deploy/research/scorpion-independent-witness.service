@@ -1,0 +1,22 @@
+[Unit]
+Description=Scorpion independent continuity witness (separate operator host)
+After=local-fs.target
+
+[Service]
+Type=simple
+User=scorpion-witness
+Group=scorpion-witness-transport
+UMask=0077
+ExecStart=/opt/scorpion-witness/venv/bin/scorpion-evidence-witness witness --journal /var/lib/scorpion-witness/receipts.sqlite --stream scorpion-research-v1 --producer-public /etc/scorpion-witness/producer.pub --witness-public /etc/scorpion-witness/witness.pub --private /etc/scorpion-witness/witness.key --spool /srv/scorpion-witness --stop-file /var/lib/scorpion-witness/STOP --iterations 0 --interval 2
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+ReadWritePaths=/var/lib/scorpion-witness /srv/scorpion-witness
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

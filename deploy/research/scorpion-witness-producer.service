@@ -1,0 +1,22 @@
+[Unit]
+Description=Scorpion producer of privacy-minimized continuity proofs
+After=local-fs.target
+
+[Service]
+Type=simple
+User=scorpion-research
+Group=scorpion-witness-transport
+UMask=0077
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-evidence-witness producer --lake /var/lib/scorpion-research/evidence.sqlite --journal /var/lib/scorpion-research/witness-client.sqlite --stream scorpion-research-v1 --producer-public /etc/scorpion-witness/producer.pub --witness-public /etc/scorpion-witness/witness.pub --private /etc/scorpion-witness/producer.key --spool /srv/scorpion-witness --stop-file /var/lib/scorpion-research/STOP_WITNESS --iterations 0 --limit 10000 --interval 2
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+ReadWritePaths=/var/lib/scorpion-research /srv/scorpion-witness
+RestrictAddressFamilies=AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

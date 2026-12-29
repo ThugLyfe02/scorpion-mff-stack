@@ -30,7 +30,20 @@ def _hash(value: Any) -> str:
 def _observation(body: dict[str, Any]) -> Event:
     p = body["payload"]
     if (
-        body["schema"] != "scorpion.research.exchange.v1"
+        set(body)
+        != {
+            "schema",
+            "kind",
+            "source_id",
+            "subject",
+            "session",
+            "occurred",
+            "available",
+            "research_only",
+            "payload",
+            "payload_hash",
+        }
+        or body["schema"] != "scorpion.research.exchange.v1"
         or body["kind"] != "STOCK_OBSERVATION"
         or body["research_only"] is not True
         or p["authority"] != "RESEARCH_ONLY"
@@ -40,7 +53,8 @@ def _observation(body: dict[str, Any]) -> Event:
         or body["source_id"]
         != digest({"session": body["session"], "subject": body["subject"], "payload": p})
         or date.fromisoformat(body["session"]).isoformat() != body["session"]
-        or utc(body["occurred"]) != body["session"] + "T00:00:00.000000+00:00"
+        or body["occurred"] != body["session"] + "T00:00:00.000000+00:00"
+        or utc(body["available"]) != body["available"]
         or not isinstance(body["subject"], str)
         or not 1 <= len(body["subject"]) <= 32
         or p.get("execution_authority", False) is not False
@@ -167,6 +181,61 @@ def _source(stream: str) -> str:
     return "stock-delta:" + stream
 
 
+def _index_batch(
+    db: sqlite3.Connection,
+    envelope: dict[str, Any],
+    events: tuple[Event, ...],
+    checkpoint_id: str,
+    stream: str,
+    stamp: str,
+) -> None:
+    source = "stock-index:" + stream
+    batch_id = envelope["batch_hash"]
+    payload = {
+        "checkpoint_id": checkpoint_id,
+        "batch_hash": batch_id,
+        "after_sequence": envelope["after_sequence"],
+        "after_hash": envelope["after_hash"],
+        "end_sequence": envelope["end_sequence"],
+        "end_hash": envelope["end_hash"],
+        "records": [
+            [r["sequence"], r["record_hash"], r["body"]["source_id"], r["body"]["session"]]
+            for r in envelope["records"]
+        ],
+        "execution_authority": False,
+    }
+    previous = db.execute(
+        "SELECT * FROM compound_events WHERE source=? AND source_id=?", (source, batch_id)
+    ).fetchone()
+    if previous is not None:
+        prior = Lake._record(previous)
+        prior.verify(prior.previous)
+        if prior.body["payload"] != payload:
+            raise IntegrityError("existing stock source index differs from accepted batch")
+        return
+    for event in events:
+        row = db.execute(
+            "SELECT event_id FROM compound_events WHERE source=? AND source_id=?",
+            (event.source, event.source_id),
+        ).fetchone()
+        if row is None or row[0] != event.event_id:
+            raise IntegrityError("indexed observation absent from accepted ledger")
+    Lake._insert(
+        db,
+        Event(
+            "STOCK_SOURCE_INDEX",
+            source,
+            batch_id,
+            stream,
+            stamp,
+            stamp,
+            "OBSERVED",
+            payload,
+        ).body(),
+        stamp,
+    )
+
+
 def import_delta(
     lake: Lake,
     path: Path,
@@ -184,10 +253,22 @@ def import_delta(
         current = _latest(db, source)
         # Exact previously accepted batches may be replayed even after advancement.
         prior = db.execute(
-            "SELECT payload FROM compound_events WHERE source=? AND source_id=?",
+            "SELECT * FROM compound_events WHERE source=? AND source_id=?",
             (source, envelope["batch_hash"]),
         ).fetchone()
         if prior:
+            accepted = Lake._record(prior)
+            accepted.verify(accepted.previous)
+            if accepted.body["kind"] != "EXCHANGE_CHECKPOINT" or accepted.body["payload"] != {
+                **{k: v for k, v in envelope.items() if k != "records"},
+                "count": len(events),
+                "stream": stream,
+            }:
+                raise IntegrityError("replayed batch differs from durable checkpoint")
+            if events:
+                _index_batch(
+                    db, envelope, events, accepted.event_id, stream, utc(now or datetime.now(UTC))
+                )
             db.commit()
             return {"status": "REPLAY", "inserted": 0, "cursor": current}
         if current != start:
@@ -212,6 +293,7 @@ def import_delta(
             "OBSERVED",
             payload,
         )
-        Lake._insert(db, checkpoint.body(), stamp)
+        checkpoint_id = Lake._insert(db, checkpoint.body(), stamp)
+        _index_batch(db, envelope, events, checkpoint_id, stream, stamp)
         db.commit()
     return {"status": "APPLIED", "inserted": inserted, "cursor": end}

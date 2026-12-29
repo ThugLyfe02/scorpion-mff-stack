@@ -36,7 +36,7 @@ def key_from_env() -> bytes:
 def _validate(stream: str, role: str, key: bytes) -> None:
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", stream) or stream in {".", ".."}:
         raise ValueError("invalid stream identifier")
-    if role not in {"DELTA", "ACK"} or len(key) != 32:
+    if role not in {"DELTA", "ACK", "CAPTURE_DELTA", "CAPTURE_ACK"} or len(key) != 32:
         raise ValueError("invalid role or key")
 
 
@@ -96,7 +96,13 @@ def slot(root: Path, stream: str, role: str, sequence: int = 0) -> Path:
     _validate(stream, role, b"\x00" * 32)
     if type(sequence) is not int or sequence < 0:
         raise ValueError("invalid slot")
-    name = f"delta-{stream}-{sequence:020d}.json" if role == "DELTA" else f"ack-{stream}.json"
+    names = {
+        "DELTA": f"delta-{stream}-{sequence:020d}.json",
+        "ACK": f"ack-{stream}.json",
+        "CAPTURE_DELTA": f"capture-delta-{stream}-{sequence:020d}.json",
+        "CAPTURE_ACK": f"capture-ack-{stream}.json",
+    }
+    name = names[role]
     return root / name
 
 

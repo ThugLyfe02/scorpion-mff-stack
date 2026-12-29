@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .ledger import GENESIS, IntegrityError, Lake, canonical, digest
+from .observatory import compare_campaigns
 from .registered import SOURCE
 
 
@@ -30,6 +31,9 @@ def inventory(
     days: dict[str, Counter[str]] = defaultdict(Counter)
     stock_units: dict[tuple[str, str], set[bool]] = defaultdict(set)
     registrations: dict[str, dict[str, Any]] = {}
+    registration_payloads: dict[str, dict[str, Any]] = {}
+    comparable: list[tuple[str, str, dict[str, Any], dict[str, Any]]] = []
+    stock_captures: dict[tuple[str, str], dict[str, Any]] = {}
     seals: dict[str, str] = {}
     reports: dict[str, dict[str, Any]] = {}
     source_receipts: dict[str, Counter[str]] = defaultdict(Counter)
@@ -52,6 +56,7 @@ def inventory(
             days[r.ingested[:10]][provenance] += 1
             if b["source"] == SOURCE:
                 if kind == "CAMPAIGN_REGISTRATION":
+                    registration_payloads[r.event_id] = p
                     registrations[r.event_id] = {
                         "registration_id": r.event_id,
                         "interval": p["interval"],
@@ -75,6 +80,7 @@ def inventory(
                         or p["promotion_authority"] is not False
                     ):
                         raise IntegrityError("unlinked campaign evidence in inventory")
+                    comparable.append((rid, r.event_id, registration_payloads[rid], p))
                     reports[rid] = {
                         "evidence_id": r.event_id,
                         "seal_id": seals[rid],
@@ -94,6 +100,21 @@ def inventory(
                 # Historical rows are not independent trials; count conservative symbol-days.
                 stock_units[(b["occurred"][:10], b["subject"])].add(
                     p.get("negative_observation") is True
+                )
+            elif kind == "STOCK_CAPTURE" and provenance == "HISTORICAL":
+                key = (digest(b["source"]), p["session"])
+                unit = stock_captures.setdefault(
+                    key, {"receipts": 0, "has_observations": False, "artifact_states": set()}
+                )
+                unit["receipts"] += 1
+                unit["has_observations"] |= bool(p["observation_ids"])
+                artifacts = p["source_artifacts"]
+                unit["artifact_states"].add(
+                    "UNDECLARED"
+                    if artifacts is None
+                    else "CURRICULUM_ABSENT"
+                    if artifacts["curriculum"] is None
+                    else "CURRICULUM_PRESENT"
                 )
             if kind in {"QUOTE", "SIGNAL", "REJECTION", "OBSERVATION_CHECKPOINT", "INCIDENT"}:
                 source_receipts[digest(b["source"])][kind + ":" + provenance] += 1
@@ -131,6 +152,17 @@ def inventory(
             {"source_hash": s, "counts": dict(v)} for s, v in sorted(source_receipts.items())
         ],
         "registered_campaigns": campaigns,
+        "research_observatory": compare_campaigns(comparable),
+        "historical_stock_capture_sessions": [
+            {
+                "source_hash": key[0],
+                "session": key[1],
+                "receipts": value["receipts"],
+                "zero_supplied_outcomes": not value["has_observations"],
+                "artifact_states": sorted(value["artifact_states"]),
+            }
+            for key, value in sorted(stock_captures.items())
+        ],
         "retrospective_certificates": sum(
             n for (k, _), n in counts.items() if k == "CAMPAIGN_CERTIFICATE"
         ),
@@ -155,6 +187,12 @@ def publish_inventory(
 ) -> dict[str, Any]:
     """Atomically publish a complete immutable disclosure artifact, idempotent by hash."""
     result = inventory(lake, retained_anchor=retained_anchor)
+    return publish_report(result, directory)
+
+
+def publish_report(result: dict[str, Any], directory: Path) -> dict[str, Any]:
+    if digest({k: v for k, v in result.items() if k != "inventory_hash"}) != result["inventory_hash"]:
+        raise IntegrityError("inventory hash mismatch")
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     destination = directory / f"evidence-{result['inventory_hash']}.json"
     contents = (canonical(result) + "\n").encode()

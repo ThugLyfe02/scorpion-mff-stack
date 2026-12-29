@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .capture_exchange import consume_captures
 from .certification import CampaignRequirements, certify_campaign
 from .deployment import file_hash, publish_bundle, read_health, run_campaign_service, verify_bundle
 from .evidence_room import publish_inventory
@@ -138,6 +139,7 @@ def main() -> int:
     spool.add_argument("--stop-file", type=Path, required=True)
     spool.add_argument("--iterations", type=int, default=1)
     spool.add_argument("--interval", type=float, default=30)
+    spool.add_argument("--capture-receipts", action="store_true")
     args = parser.parse_args()
     result: dict[str, Any]
     if args.command == "code-fingerprint":
@@ -188,6 +190,11 @@ def main() -> int:
             print(
                 json.dumps(consume_pending(lake, args.spool, stream=args.stream, key=key)), flush=True
             )
+            if args.capture_receipts:
+                print(
+                    json.dumps(consume_captures(lake, args.spool, stream=args.stream, key=key)),
+                    flush=True,
+                )
             count += 1
             if args.iterations == 0 or count < args.iterations:
                 time.sleep(args.interval)
