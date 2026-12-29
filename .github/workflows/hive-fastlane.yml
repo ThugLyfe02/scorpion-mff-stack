@@ -38,7 +38,9 @@ jobs:
             test_hive_offline_review \
             test_hive_replay_matrix \
             test_hive_release_review \
-            test_hive_research_review 2>&1 | tee hive-fastlane-tests.log
+            test_hive_research_review \
+            test_hive_path_risk \
+            test_hive_fastlane_bundle 2>&1 | tee hive-fastlane-tests.log
       - name: Generate deterministic synthetic evidence
         if: always()
         run: python -m scorpion.hive_qualification > hive-fastlane-report.json
@@ -53,6 +55,15 @@ jobs:
       - name: Generate offline research and exposure review
         if: always()
         run: python -m scorpion.hive_research_review > hive-research-review.json
+      - name: Generate path risk review
+        if: always()
+        run: python -m scorpion.hive_path_risk > hive-path-risk.json
+      - name: Reproduce and reconcile the complete evidence bundle
+        if: always()
+        env:
+          REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python -m scorpion.hive_fastlane_bundle --directory . --revision "$REVIEW_REVISION" > hive-bundle.json
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -64,5 +75,7 @@ jobs:
             hive-replay-matrix.json
             hive-release-review.json
             hive-research-review.json
+            hive-path-risk.json
+            hive-bundle.json
           if-no-files-found: warn
           retention-days: 30
