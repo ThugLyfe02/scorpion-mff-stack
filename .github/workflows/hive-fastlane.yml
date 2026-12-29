@@ -44,7 +44,8 @@ jobs:
             test_hive_matched_benchmark \
             test_hive_benchmark_review \
             test_hive_reliability_review \
-            test_hive_lifecycle_modelcheck 2>&1 | tee hive-fastlane-tests.log
+            test_hive_lifecycle_modelcheck \
+            test_hive_cross_order_modelcheck 2>&1 | tee hive-fastlane-tests.log
       - name: Generate deterministic synthetic evidence
         if: always()
         run: python -m scorpion.hive_qualification > hive-fastlane-report.json
@@ -91,6 +92,9 @@ jobs:
       - name: Exhaustively check the bounded synthetic lifecycle language
         if: always()
         run: python -m scorpion.hive_lifecycle_modelcheck > hive-lifecycle-modelcheck.json
+      - name: Exhaustively qualify cross-order interleavings
+        if: always()
+        run: python -m scorpion.hive_cross_order_modelcheck > hive-cross-order-modelcheck.json
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -108,5 +112,6 @@ jobs:
             hive-benchmark-review.json
             hive-reliability-review.json
             hive-lifecycle-modelcheck.json
+            hive-cross-order-modelcheck.json
           if-no-files-found: warn
           retention-days: 30
