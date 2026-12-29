@@ -241,6 +241,7 @@ class TestRegimeQualification(unittest.TestCase):
             initialize(db)
             head = GENESIS
             frozen = fixtures.T
+            first_source = ""
             for index in (0, 2, 4):
                 self.plan, self.evidence, _ = fixtures.fixture(index, "b"*64, frozen=frozen)
                 other, extra, self.clock = fixtures.fixture(index+1, "b"*64, frozen=frozen,
@@ -263,7 +264,7 @@ class TestRegimeQualification(unittest.TestCase):
                 result = learning.resolve(self.plan, self.evidence, self.clock)
                 head = append(db, head, result)
                 rows = self.classifications()
-                if index:
+                if first_source:
                     bad = deepcopy(rows)
                     bad[0]["payload"]["source_sha256"] = first_source
                     bad[0] = self.sign(bad[0]["payload"])
