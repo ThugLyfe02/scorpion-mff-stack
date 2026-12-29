@@ -18,6 +18,7 @@ from typing import Any
 from . import institutional_decay_atlas as decay
 from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
+from . import institutional_execution_regret as regret
 from . import institutional_learning_rules as learning_rules
 from . import institutional_model_audit as audit
 from . import institutional_regime_qualification as regime
@@ -79,6 +80,10 @@ class Registry:
         self.decay_claim_windows: dict[str, tuple[int, int]] = {}
         self.execution_plans: dict[str, dict[str, Any]] = {}
         self.execution_results: dict[str, dict[str, Any]] = {}
+        self.execution_entries: dict[str, dict[str, Any]] = {}
+        self.regret_plans: dict[str, dict[str, Any]] = {}
+        self.regret_results: dict[str, dict[str, Any]] = {}
+        self.regret_parent_pins: set[str] = set()
         self.execution_clients: set[str] = set()
         self.execution_brokers: set[str] = set()
         self.execution_sources: set[str] = set()
@@ -294,7 +299,30 @@ class Registry:
             self.execution_sources.update(sources)
             self.sources.update(sources)
             self.execution_results[pin] = report
+            self.execution_entries[pin] = payload
             clock = payload["archive_review"]["reviewed_ns"]
+        elif schema == regret.PLAN:
+            parent_pin = digest(payload["memory_plan_sha256"])
+            parent_plan = self.execution_plans.get(parent_pin)
+            if (parent_plan is None or parent_pin in self.execution_entries
+                    or parent_pin in self.regret_parent_pins):
+                raise ValueError("regret requires one pre-observation registered parent")
+            regret.validate(payload, parent_plan)
+            clock = payload["frozen_ns"]
+            self.regret_plans[stable_hash(payload)] = payload
+            self.regret_parent_pins.add(parent_pin)
+        elif schema == regret.RESULT:
+            pin = digest(payload["regret_plan_sha256"])
+            regret_plan = self.regret_plans.get(pin)
+            if regret_plan is None or pin in self.regret_results:
+                raise ValueError("regret unregistered or finalized plan")
+            parent_pin = regret_plan["memory_plan_sha256"]
+            parent_entry = self.execution_entries.get(parent_pin)
+            if parent_entry is None:
+                raise ValueError("regret requires finalized execution memory")
+            self.regret_results[pin] = regret.verify(
+                payload, regret_plan, self.execution_plans[parent_pin], parent_entry)
+            clock = payload["review"]["reviewed_ns"]
         elif schema == PLAN_SCHEMA:
             cases, _ = validate_plan(payload)
             campaign = payload["campaign"]
@@ -441,6 +469,8 @@ def verify(path: Path, expected: str) -> dict[str, Any]:
             "learning_results": len(registry.learning_results),
             "execution_memory_campaigns": len(registry.execution_plans),
             "execution_memory_results": len(registry.execution_results),
+            "execution_regret_campaigns": len(registry.regret_plans),
+            "execution_regret_results": len(registry.regret_results),
             "source_authenticity_verified": False, "authorizes_orders": False}
 
 

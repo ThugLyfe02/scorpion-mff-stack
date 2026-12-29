@@ -10,6 +10,7 @@ from typing import Any
 from . import institutional_decay_atlas as decay
 from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
+from . import institutional_execution_regret as regret
 from . import institutional_learning_rules as learning_rules
 from . import institutional_model_audit as audit
 from . import institutional_regime_qualification as regime
@@ -24,7 +25,7 @@ from .institutional_asset_catalog import (
 )
 from .institutional_asset_journal import _scan, append
 from .institutional_capture_spool import _object
-from .institutional_compounding_cli import execute
+from .institutional_compounding_cli import _source, execute
 from .institutional_evidence_vault import _read
 from .institutional_filings import MAX_NS
 from .institutional_regime_qualification import REGISTERED_INPUT, qualify
@@ -118,6 +119,47 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
                   "report": report, "archive_review": manifest["archive_review"],
                   "archive_signature": manifest["archive_signature"]}
         return result, append(path, expected, result)
+    if schema in (regret.PLAN, regret.PREVIEW, regret.FINALIZE):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if as_of_ns < registry.last_clock:
+            raise ValueError("regret memory clock regression")
+        if schema == regret.PLAN:
+            if as_of_ns != manifest["frozen_ns"]:
+                raise ValueError("regret registration requires freeze clock")
+            head = append(path, expected, manifest)
+            return {"schema": "scorpion.regret-registration.v1", "authority": "RESEARCH_ONLY",
+                    "plan_sha256": stable_hash(manifest), "authorizes_orders": False}, head
+        keys = base | {"regret_plan_sha256", "captures", "replay_as_of_ns"}
+        _fields(manifest, keys if schema == regret.PREVIEW else keys | {"review", "signature"})
+        regret_plan_pin = digest(manifest["regret_plan_sha256"])
+        regret_plan = registry.regret_plans.get(regret_plan_pin)
+        if regret_plan is None or regret_plan_pin in registry.regret_results:
+            raise ValueError("regret plan unregistered or finalized")
+        parent_pin = regret_plan["memory_plan_sha256"]
+        parent_entry = registry.execution_entries.get(parent_pin)
+        if parent_entry is None:
+            raise ValueError("regret parent not finalized")
+        sources = manifest["captures"]
+        if not isinstance(sources, list) or not 1 <= len(sources) <= 16:
+            raise ValueError("regret capture roster bounds")
+        captures = {}
+        for row in sources:
+            source = _source(row)
+            if source.policy_pin in captures:
+                raise ValueError("regret duplicate capture policy")
+            captures[source.policy_pin] = source
+        replay_clock = integer(manifest["replay_as_of_ns"], registry.last_clock, as_of_ns)
+        regret_report = regret.derive(regret_plan, registry.execution_plans[parent_pin],
+                                      parent_entry, captures, as_of_ns=replay_clock)
+        if schema == regret.PREVIEW:
+            return regret_report, expected
+        integer(manifest["review"]["reviewed_ns"], replay_clock, as_of_ns)
+        regret_entry = {"schema": regret.RESULT, "authority": "RESEARCH_ONLY",
+                        "regret_plan_sha256": regret_plan_pin, "report": regret_report,
+                        "review": manifest["review"], "signature": manifest["signature"]}
+        return regret_report, append(path, expected, regret_entry)
     if schema in (decay.POLICY, decay.INPUT):
         with closing(_connect(path)) as db, db:
             db.execute("BEGIN")
