@@ -331,6 +331,8 @@ def test_settlement_uses_one_durable_lake():
         "execution-truth",
         "capacity-observatory",
         "research-frontier",
+        "regime-memory",
+        "failure-replay",
         "predictive-trials",
         "calibration-observatory",
         "predictive-health",

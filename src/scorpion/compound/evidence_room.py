@@ -29,6 +29,8 @@ from .execution_trials import SOURCE as TRIAL_SOURCE
 from .execution_trials import inventory as trial_inventory
 from .execution_truth import SOURCE as TRUTH_SOURCE
 from .execution_truth import inventory as truth_inventory
+from .failure_replay import SOURCE as REPLAY_FAILURE_SOURCE
+from .failure_replay import inventory as failure_replay_inventory
 from .forward_exchange import KIND as FORWARD_KIND
 from .forward_exchange import inventory as forward_inventory
 from .ledger import GENESIS, IntegrityError, Lake, Record, canonical, digest
@@ -37,6 +39,8 @@ from .predictive_health import SOURCE as HEALTH_SOURCE
 from .predictive_health import inventory as health_inventory
 from .predictive_trials import SOURCE as PREDICTION_SOURCE
 from .predictive_trials import inventory as prediction_inventory
+from .regime_memory import SOURCE as REGIME_MEMORY_SOURCE
+from .regime_memory import inventory as regime_memory_inventory
 from .registered import SOURCE
 from .research_frontier import SOURCE as FRONTIER_SOURCE
 from .research_frontier import inventory as frontier_inventory
@@ -67,6 +71,8 @@ def inventory(
     truth_records: list[Record] = []
     capacity_records: list[Record] = []
     frontier_records: list[Record] = []
+    failure_replay_records: list[Record] = []
+    regime_memory_records: list[Record] = []
     calibration_records: list[Record] = []
     broker_truth_records: list[Record] = []
     prediction_records: list[Record] = []
@@ -97,6 +103,10 @@ def inventory(
                 forward_records.append(r)
             if kind in PROJECTION_KINDS:
                 projection_records.append(r)
+            if b["source"] == REPLAY_FAILURE_SOURCE:
+                failure_replay_records.append(r)
+            if b["source"] == REGIME_MEMORY_SOURCE:
+                regime_memory_records.append(r)
             if b["source"] == CAPACITY_SOURCE:
                 capacity_records.append(r)
             if b["source"] == FRONTIER_SOURCE:
@@ -222,6 +232,10 @@ def inventory(
         "liquidity_execution_genome": genome_inventory(genome_records),
         "independent_execution_truth": truth_inventory(truth_records, reports),
         "displayed_capacity": capacity_inventory(capacity_records, truth_records),
+        "regime_memory": regime_memory_inventory(regime_memory_records, reports),
+        "execution_failure_replay": failure_replay_inventory(
+            failure_replay_records, frontier_records, truth_records
+        ),
         "failure_research_frontier": frontier_inventory(
             [*truth_records, *calibration_records, *broker_truth_records, *frontier_records]
         ),

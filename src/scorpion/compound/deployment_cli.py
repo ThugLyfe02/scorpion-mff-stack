@@ -25,12 +25,14 @@ from .evidence_room import publish_inventory
 from .execution_genome import run_due as run_execution_genome
 from .execution_trials import run_due as run_execution_trials
 from .execution_truth import run_due as run_execution_truth
+from .failure_replay import run_due as run_failure_replay
 from .forward_exchange import consume_forward
 from .ledger import Lake, digest
 from .live_quotes import QuoteFeedPolicy, run_databento
 from .predictive_health import run_due as run_predictive_health
 from .predictive_trials import emit_pending
 from .predictive_trials import run_due as run_predictive_trials
+from .regime_memory import run_due as run_regime_memory
 from .registered import register, settle, settle_due
 from .research_frontier import budget_plan
 from .research_frontier import inventory as research_inventory
@@ -156,7 +158,7 @@ def main() -> int:
     broker_truth.add_argument("--account-hash", required=True)
     for name in ("journal-statement", "broker-statement", "journal-public", "broker-public"):
         broker_truth.add_argument("--" + name, type=Path, required=True)
-    for name in ("capacity-observatory", "research-frontier"):
+    for name in ("capacity-observatory", "research-frontier", "regime-memory", "failure-replay"):
         command = sub.add_parser(name)
         command.add_argument("--lake", type=Path, required=True)
         command.add_argument("--limit", type=int, default=10)
@@ -252,6 +254,10 @@ def main() -> int:
         result = run_capacity(Lake(args.lake), limit=args.limit)
     elif args.command == "research-frontier":
         result = run_frontier(Lake(args.lake), limit=args.limit)
+    elif args.command == "regime-memory":
+        result = run_regime_memory(Lake(args.lake), limit=args.limit)
+    elif args.command == "failure-replay":
+        result = run_failure_replay(Lake(args.lake), limit=args.limit)
     elif args.command == "research-budget":
         lake = Lake(args.lake)
         anchor = lake.verify()

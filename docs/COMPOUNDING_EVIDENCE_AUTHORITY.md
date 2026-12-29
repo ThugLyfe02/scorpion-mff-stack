@@ -96,3 +96,27 @@ These jobs rely on the existing independent witness service to externally
 retain prefix anchors when actually deployed. Local hashes and collector
 signatures do not independently certify event truth or timestamp. No author
 may promote their own research into capital or redefine success gates.
+
+## Regime fingerprints and execution failure replay
+
+The regime-memory job derives a stable, predeclared liquidity taxonomy
+from the last admissible observed quote strictly before the signal. It
+retains unknown context, counts every eligible signal, seals fingerprint
+membership, and summarizes fixed-benchmark executable-model value within
+each context. It compares the most recent compatible nonoverlapping
+campaign by total-variation distance of regime composition and bounded
+changes in clipped modeled value. It cannot establish an alpha half-life,
+causal regime predictor, or a future return. Missing outcomes remain bounds.
+
+The failure-replay job consumes execution reference failure tickets only.
+It replays the same sealed original opportunities and quote commitment
+using the installed independent reference recipe. Each ticket/reference
+recipe combination is immutable. The job caches replays shared by multiple
+tickets within a batch. Outcomes distinguish reproducing the original
+failure, a different divergence, and not reproducing the original failure
+on the same input. None of these is new market evidence, a repaired
+regression, independently implemented scientific replication, or permission
+to deploy. Old primary verifier versions require their archived build.
+Broker failure tickets require external collector evidence and calibration
+tickets require future prospectively registered cohorts; they are not
+marked complete by the execution replay worker.
