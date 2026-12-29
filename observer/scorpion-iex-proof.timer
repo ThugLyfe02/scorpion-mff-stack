@@ -1,0 +1,11 @@
+[Unit]
+Description=Independently check Scorpion collection every two minutes
+
+[Timer]
+OnActiveSec=20s
+OnUnitInactiveSec=120s
+AccuracySec=5s
+Unit=scorpion-iex-proof.service
+
+[Install]
+WantedBy=timers.target

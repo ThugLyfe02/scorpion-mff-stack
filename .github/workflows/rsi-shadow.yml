@@ -38,9 +38,22 @@ jobs:
           cargo test --manifest-path engine/Cargo.toml --locked --offline
           cargo build --manifest-path engine/Cargo.toml --release --locked --offline
           python -m unittest test_arena test_depth test_campaign test_research -v
+      - name: Qualify the isolated DigitalOcean observer and prove crash recovery
+        run: |
+          set -euo pipefail
+          bash -n source/observer/deploy.sh
+          sudo systemd-analyze verify source/observer/scorpion-iex*.service source/observer/scorpion-iex-proof.timer
+          mkdir -p "$RUNNER_TEMP/observer-test/lab"
+          cp -r source/observer "$RUNNER_TEMP/observer-test/"
+          cp lab/paper_shadow.py "$RUNNER_TEMP/observer-test/lab/"
+          cd "$RUNNER_TEMP/observer-test"
+          export PYTHONPATH="$PWD/lab"
+          /usr/bin/python3 -B -s -m unittest observer.test_store observer.test_runtime observer.test_proof -v
+          /usr/bin/python3 -B -s -m observer.qualification verify > "$RUNNER_TEMP/observer-test.json"
       - name: Compare incremental and full manifests
         run: |
           mkdir evidence
+          cp "$RUNNER_TEMP/observer-test.json" evidence/observer-test.json
           python lab/scorpion_shadow.py source HEAD mff evidence/tree.json
       - name: Replay recorded alert fields without execution
         run: python lab/scorpion_alerts.py source evidence/alerts.json

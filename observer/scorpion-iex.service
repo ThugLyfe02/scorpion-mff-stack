@@ -1,0 +1,41 @@
+[Unit]
+Description=Scorpion private IEX and Alpaca paper observer
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+User=scorpion-iex
+Group=scorpion-iex
+StateDirectory=scorpion-iex
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/scorpion-iex/current
+Environment=PYTHONPATH=/opt/scorpion-iex/current/lab
+LoadCredential=APCA_API_KEY_ID:/etc/scorpion-iex/APCA_API_KEY_ID
+LoadCredential=APCA_API_SECRET_KEY:/etc/scorpion-iex/APCA_API_SECRET_KEY
+ExecStart=/usr/bin/python3 -B -s -m observer.runtime /etc/scorpion-iex/config.json /var/lib/scorpion-iex
+Restart=always
+RestartSec=20s
+WatchdogSec=180s
+TimeoutStopSec=90s
+TimeoutStartSec=180s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+LimitCORE=0
+TasksMax=16
+MemoryMax=768M
+
+[Install]
+WantedBy=multi-user.target

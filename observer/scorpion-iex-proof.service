@@ -1,0 +1,28 @@
+[Unit]
+Description=Check committed Scorpion evidence without Alpaca credentials
+After=scorpion-iex.service
+ConditionPathExists=/var/lib/scorpion-iex/paper.db
+
+[Service]
+Type=oneshot
+User=scorpion-iex
+Group=scorpion-iex
+WorkingDirectory=/opt/scorpion-iex/current
+Environment=PYTHONPATH=/opt/scorpion-iex/current/lab
+UMask=0077
+ExecStart=/usr/bin/python3 -B -s -m observer.proof inspect /var/lib/scorpion-iex --config /etc/scorpion-iex/config.json
+ProtectSystem=strict
+ReadWritePaths=/var/lib/scorpion-iex
+ReadOnlyPaths=/var/lib/scorpion-iex/paper.db
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=512M
+TimeoutStartSec=90s
