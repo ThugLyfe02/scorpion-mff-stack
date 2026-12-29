@@ -24,6 +24,8 @@ from .institutional_evidence_vault import _read
 from .institutional_execution_stress import INPUT as STRESS_INPUT
 from .institutional_execution_stress import stress
 from .institutional_execution_twin import Scenario
+from .institutional_regime_qualification import INPUT as REGIME_INPUT
+from .institutional_regime_qualification import qualify
 from .institutional_research_velocity import measure
 from .institutional_twin_calibration import CaptureSource, calibrate
 from .market_intelligence_assets import digest
@@ -110,6 +112,10 @@ def execute(manifest: dict[str, Any], as_of_ns: int) -> dict[str, Any]:
         _fields(manifest, base | {"policy", "policy_pin", "cohorts"})
         return assess(manifest["policy"], manifest["cohorts"], pin=manifest["policy_pin"],
                       as_of_ns=as_of_ns)
+    if schema == REGIME_INPUT:
+        _fields(manifest, base | {"policy", "policy_pin", "benchmark", "evidence", "classifications"})
+        return qualify(manifest["policy"], manifest["benchmark"], manifest["evidence"],
+                       manifest["classifications"], pin=manifest["policy_pin"], as_of_ns=as_of_ns)
     if schema == "scorpion.research-velocity-input.v1":
         _fields(manifest, base | {"cohorts", "baseline", "candidate", "meter_key",
                                   "target_definition"})

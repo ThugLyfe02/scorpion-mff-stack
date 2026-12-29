@@ -9,6 +9,7 @@ from typing import Any
 
 from . import institutional_execution_memory as execution_memory
 from . import institutional_learning_rules as learning_rules
+from . import institutional_regime_qualification as regime
 from . import institutional_research_allocation as allocation
 from . import institutional_research_portfolio as portfolio
 from .execution_meta_labels import _fields
@@ -23,6 +24,7 @@ from .institutional_capture_spool import _object
 from .institutional_compounding_cli import execute
 from .institutional_evidence_vault import _read
 from .institutional_filings import MAX_NS
+from .institutional_regime_qualification import REGISTERED_INPUT, qualify
 from .market_asset_memory import _connect
 from .market_intelligence_assets import digest, integer
 from .paper_artifact_io import publish_private_artifact
@@ -113,6 +115,59 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
                   "report": report, "archive_review": manifest["archive_review"],
                   "archive_signature": manifest["archive_signature"]}
         return result, append(path, expected, result)
+    if schema in (regime.REGISTRATION, regime.FINALIZE_INPUT, regime.HISTORY_INPUT):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if as_of_ns < registry.last_clock:
+            raise ValueError("regime memory clock regression")
+        if schema == regime.HISTORY_INPUT:
+            _fields(manifest, base | {"claim_sha256"})
+            claim = digest(manifest["claim_sha256"])
+            plans = {k: p for k, p in registry.learning_plans.items()
+                     if learning_rules.validate_learning_plan(p)[0] == claim}
+            return regime.history(claim, plans, registry.regime_results, head=expected,
+                                  as_of_ns=as_of_ns), expected
+        pin = digest(manifest["learning_plan_sha256"])
+        plan = registry.learning_plans.get(pin)
+        if plan is None:
+            raise ValueError("regime learning plan not registered")
+        if schema == regime.REGISTRATION:
+            if as_of_ns != plan["benchmark_plan"]["declared_freeze_ns"]:
+                raise ValueError("regime registration requires learning freeze clock")
+            head = append(path, expected, manifest)
+            return {"schema": "scorpion.regime-registration-receipt.v1",
+                    "registration_sha256": stable_hash(manifest),
+                    "authority": "RESEARCH_ONLY", "authorizes_orders": False}, head
+        _fields(manifest, base | {"learning_plan_sha256", "classifications"})
+        registration = registry.regime_registrations.get(pin)
+        registered_result = registry.learning_results.get(pin)
+        if registration is None or registered_result is None:
+            raise ValueError("regime finalization requires registered policy and learning result")
+        final = regime.finalize(registration, plan, registered_result, manifest["classifications"],
+                                as_of_ns=as_of_ns)
+        return final, append(path, expected, final)
+    if schema == REGISTERED_INPUT:
+        _fields(manifest, base | {"learning_plan_sha256", "policy", "policy_pin",
+                                  "classifications"})
+        pin = digest(manifest["learning_plan_sha256"])
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        plan = registry.learning_plans.get(pin)
+        registered_result = registry.learning_results.get(pin)
+        if plan is None or registered_result is None or as_of_ns < registry.last_clock:
+            raise ValueError("regime qualification requires finalized registered evidence")
+        derived = qualify(manifest["policy"], plan["benchmark_plan"], registered_result["evidence"],
+                          manifest["classifications"], pin=manifest["policy_pin"],
+                          as_of_ns=registered_result["as_of_ns"])
+        report = {"schema": "scorpion.registered-regime-qualification.v1",
+                  "authority": "RESEARCH_ONLY", "journal_head": expected,
+                  "learning_plan_sha256": pin,
+                  "learning_result_sha256": registered_result["report_sha256"],
+                  "as_of_ns": as_of_ns, "qualification": derived, "authorizes_orders": False,
+                  "authorizes_model_promotion": False, "certifies_performance": False}
+        return {**report, "report_sha256": stable_hash(report)}, expected
     if schema == "scorpion.learning-claim-status-input.v1":
         _fields(manifest, base | {"proposed"})
         return claim_status(path, expected, manifest["proposed"], as_of_ns=as_of_ns), expected

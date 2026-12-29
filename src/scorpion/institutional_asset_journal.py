@@ -17,6 +17,7 @@ from typing import Any
 
 from . import institutional_execution_memory as execution_memory
 from . import institutional_learning_rules as learning_rules
+from . import institutional_regime_qualification as regime
 from . import institutional_research_portfolio as portfolio
 from .execution_meta_labels import _fields, _unique_json
 from .institutional_benchmark import PLAN_SCHEMA, REPORT_SCHEMA, validate_plan, verify_result
@@ -57,6 +58,9 @@ class Registry:
         self.claim_rules: dict[str, str] = {}
         self.learning_campaigns: set[str] = set()
         self._resolving_learning = False
+        self.regime_registrations: dict[str, dict[str, Any]] = {}
+        self.regime_results: dict[str, dict[str, Any]] = {}
+        self.regime_rules: dict[str, str] = {}
         self.execution_plans: dict[str, dict[str, Any]] = {}
         self.execution_results: dict[str, dict[str, Any]] = {}
         self.execution_clients: set[str] = set()
@@ -134,6 +138,38 @@ class Registry:
             finally:
                 self._resolving_learning = False
             self.learning_results[pin] = payload
+        elif schema == regime.REGISTRATION:
+            pin = digest(payload["learning_plan_sha256"])
+            learning_plan = self.learning_plans.get(pin)
+            if (learning_plan is None or pin in self.learning_results
+                    or pin in self.regime_registrations):
+                raise ValueError("regime registration must precede learning finalization")
+            rules = regime.register_policy(payload, learning_plan)
+            claim, benchmark = learning_rules.validate_learning_plan(learning_plan)
+            if self.regime_rules.get(claim, rules) != rules:
+                raise ValueError("regime qualification rules cannot drift")
+            self.regime_rules[claim] = rules
+            self.regime_registrations[pin] = payload
+            clock = benchmark["declared_freeze_ns"]
+        elif schema == regime.FINALIZATION:
+            pin = digest(payload["learning_plan_sha256"])
+            registration = self.regime_registrations.get(pin)
+            learning_plan = self.learning_plans.get(pin)
+            result = self.learning_results.get(pin)
+            if (registration is None or learning_plan is None or result is None
+                    or pin in self.regime_results):
+                raise ValueError("unregistered or finalized regime campaign")
+            clock = payload["as_of_ns"]
+            recomputed = regime.finalize(registration, learning_plan, result,
+                                         payload["classifications"], as_of_ns=clock)
+            if canonical_json(recomputed) != canonical_json(payload):
+                raise ValueError("regime result differs from recomputed evidence")
+            for row in payload["classifications"]:
+                source = digest(row["payload"]["source_sha256"])
+                if source in self.sources:
+                    raise ValueError("regime source reused across journal")
+                self.sources.add(source)
+            self.regime_results[pin] = payload
         elif schema == execution_memory.PLAN:
             plan, scenarios = execution_memory.validate_plan(payload)
             clock = plan["frozen_ns"]
