@@ -14,6 +14,8 @@ from .execution_meta_labels import _fields
 from .institutional_alpha_surveillance import assess
 from .institutional_asset_journal import append
 from .institutional_capture_checkpoint import propose
+from .institutional_capture_continuity import INPUT as CONTINUITY_INPUT
+from .institutional_capture_continuity import assess as assess_continuity
 from .institutional_capture_health import inspect
 from .institutional_capture_research import atlas, twin
 from .institutional_capture_spool import _object
@@ -62,6 +64,18 @@ def execute(manifest: dict[str, Any], as_of_ns: int) -> dict[str, Any]:
                    "authority": "RESEARCH_ONLY", "authorization_payload": payload,
                    "witness_signature_present": False, "authorizes_orders": False}
         return {**preview, "report_sha256": stable_hash(preview)}
+    if schema == CONTINUITY_INPUT:
+        _fields(manifest, base | {"captures", "plan"})
+        rows = manifest["captures"]
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 16:
+            raise ValueError("continuity capture roster")
+        continuity_sources = {}
+        for row in rows:
+            source = _source(row)
+            if source.policy_pin in continuity_sources:
+                raise ValueError("duplicate continuity capture policy")
+            continuity_sources[source.policy_pin] = source
+        return assess_continuity(continuity_sources, manifest["plan"], as_of_ns=as_of_ns)
     if schema == "scorpion.capture-health-input.v1":
         _fields(manifest, base | {"capture", "health_policy", "health_pin"})
         source = _source(manifest["capture"])

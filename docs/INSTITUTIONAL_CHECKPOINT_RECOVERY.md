@@ -70,3 +70,34 @@ Synthetic separate witness/worker journals exercise exact-prefix admission,
 recovery after publication loss and expiry, malformed witness signatures,
 key separation, missing segments, forged targets, stale authorization,
 receipt conflicts, symlink rejection, and prospective review-clock checks.
+
+## Observation continuity scorecard
+
+The compounding CLI also accepts `scorpion.capture-continuity-input.v1`
+with `captures` (1–16 normal pinned capture source manifests) and `plan`.
+The plan schema is `scorpion.capture-continuity-plan.v1`, with authority
+RESEARCH_ONLY, frozen_ns, data_class, and 1–512 declared windows. Every
+window has an opaque identity, policy_sha256, start_ns, end_ns (exclusive),
+deadline_ns and requirements mapping QUOTE, PRINT or BOOK to
+minimum_distinct_times, maximum_silence_ns and maximum_availability_delay_ns.
+All declared deadlines must elapse; duplicate or overlapping windows for
+the same dataset, stream and instrument cannot be used to inflate coverage.
+Each source appears in the declared roster and must verify against its
+externally retained head. Mixed synthetic and declared-entitled sources
+are refused. Work and source counts are bounded.
+
+A point-in-time pass uses distinct event timestamps whose effective
+availability (the later of receipt and reviewer availability) is within
+both the cutoff and delay threshold. The longest observed silence includes
+the observation window boundaries. A later review does not retroactively
+satisfy an earlier deadline. Book resets and print revisions do not
+increase observation timestamps. Empty or delayed windows stay in the
+denominator. This is a configured observation-coverage diagnostic, NOT
+market uptime, a complete trade tape, entitlement verification, or proof
+that silence is a system outage. Window schedules and thresholds must be
+predeclared for the relevant data and trading sessions by an operator.
+No extrapolation is made outside the declared windows.
+
+The continuity tests use signed synthetic quotes and include an empty
+window, delayed independent review, overlapping windows, unelapsed
+deadlines, and manifest integration.

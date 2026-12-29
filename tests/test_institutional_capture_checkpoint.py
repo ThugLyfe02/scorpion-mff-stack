@@ -10,10 +10,12 @@ from typing import Any
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from scorpion.institutional_capture_checkpoint import apply, propose, publish_receipt, signing_bytes
+from scorpion.institutional_capture_continuity import assess
 from scorpion.institutional_capture_spool import POLICY, SEGMENT, initialize, verify
 from scorpion.institutional_capture_spool import signing_bytes as capture_signing_bytes
 from scorpion.institutional_compounding_cli import execute
 from scorpion.institutional_flow import Quote
+from scorpion.institutional_twin_calibration import CaptureSource
 from scorpion.market_asset_memory import GENESIS
 from scorpion.provenance import canonical_json, stable_hash
 
@@ -168,3 +170,61 @@ class TestCaptureCheckpoint(unittest.TestCase):
         path.symlink_to(victim)
         with self.assertRaises(OSError):
             publish_receipt(self.receipts, result)
+
+
+    def continuity_plan(self) -> tuple[dict[str, Any], dict[str, CaptureSource]]:
+        self.commit(self.authorization(4))
+        source = CaptureSource(self.path, self.policy, self.pin, self.heads[4])
+        plan = {"schema": "scorpion.capture-continuity-plan.v1",
+                "authority": "RESEARCH_ONLY", "frozen_ns": T, "data_class": "SYNTHETIC",
+                "windows": [{"identity": "1"*32, "policy_sha256": self.pin,
+                             "start_ns": T+50, "end_ns": T+450, "deadline_ns": T+500,
+                             "requirements": {"QUOTE": {"minimum_distinct_times": 4,
+                                 "maximum_silence_ns": 100, "maximum_availability_delay_ns": 2}}}]}
+        return plan, {self.pin: source}
+
+    def test_continuity_explicit_window_passes_and_empty_window_fails(self) -> None:
+        plan, sources = self.continuity_plan()
+        output = assess(sources, plan, as_of_ns=T+550)
+        self.assertEqual(output["passing_windows"], 1)
+        self.assertFalse(output["vendor_uptime_verified"])
+        empty = deepcopy(plan["windows"][0])
+        empty.update(identity="2"*32, start_ns=T+450, end_ns=T+550, deadline_ns=T+550)
+        plan["windows"].append(empty)
+        output = assess(sources, plan, as_of_ns=T+550)
+        self.assertEqual(output["passing_windows"], 1)
+        self.assertEqual(output["planned_windows"], 2)
+        self.assertEqual(output["rows"][1]["checks"][0]["timely_distinct_timestamps"], 0)
+        self.assertEqual(output["status"], "REVIEW_REQUIRED")
+
+    def test_continuity_late_review_does_not_retroactively_pass(self) -> None:
+        plan, sources = self.continuity_plan()
+        plan["windows"][0].update(end_ns=T+401, deadline_ns=T+401)
+        output = assess(sources, plan, as_of_ns=T+550)
+        row = output["rows"][0]["checks"][0]
+        self.assertEqual(row["observed_records"], 4)
+        self.assertEqual(row["timely_distinct_timestamps"], 3)
+        self.assertEqual(row["late_or_delayed_records"], 1)
+        self.assertEqual(output["passing_windows"], 0)
+
+    def test_continuity_scope_overlap_and_elapsed_deadline(self) -> None:
+        plan, sources = self.continuity_plan()
+        with self.assertRaises(ValueError):
+            assess(sources, plan, as_of_ns=T+499)
+        duplicate = deepcopy(plan["windows"][0])
+        duplicate["identity"] = "2"*32
+        plan["windows"].append(duplicate)
+        with self.assertRaisesRegex(ValueError, "overlapping"):
+            assess(sources, plan, as_of_ns=T+550)
+
+    def test_continuity_manifest_and_delay_threshold(self) -> None:
+        plan, _ = self.continuity_plan()
+        plan["windows"][0]["requirements"]["QUOTE"]["maximum_availability_delay_ns"] = 1
+        manifest = {"schema": "scorpion.capture-continuity-input.v1",
+                    "authority": "RESEARCH_ONLY", "plan": plan,
+                    "captures": [{"journal": str(self.path), "policy": self.policy,
+                                  "policy_pin": self.pin, "external_head": self.heads[4]}]}
+        output = execute(manifest, T+550)
+        self.assertEqual(output["passing_windows"], 0)
+        self.assertEqual(output["rows"][0]["checks"][0]["late_or_delayed_records"], 4)
+        self.assertFalse(output["market_coverage_complete"])
