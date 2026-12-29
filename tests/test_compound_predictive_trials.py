@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from test_compound_registered_evidence import P, event, pulses, quote, reg
 
+from scorpion.compound import capital_preservation as preservation
 from scorpion.compound import decision_attribution as attribution
 from scorpion.compound import predictive_health as health
 from scorpion.compound import predictive_model as model
@@ -142,6 +143,9 @@ def test_actual_ledger_prospective_receipts_and_late_miss(tmp_path, monkeypatch)
     assert (
         attribution.run_due(lake, now=windows[0][0] - timedelta(seconds=10))["new_enrollments"] == 1
     )
+    assert (
+        preservation.run_due(lake, now=windows[0][0] - timedelta(seconds=5))["new_enrollments"] == 1
+    )
     replay(lake, windows, 4, "test", predict=True, miss_first=True, reverse=True)
     settle(lake, holdout, now=close)
     score = trials.score(lake, holdout, now=close + timedelta(seconds=1))
@@ -172,6 +176,16 @@ def test_actual_ledger_prospective_receipts_and_late_miss(tmp_path, monkeypatch)
     assert audit["campaigns"][0]["summary"]["status"] == "INSUFFICIENT_JOINT_SUPPORT"
     assert attribution.run_due(lake, now=close + timedelta(seconds=6))["new_scores"] == 0
     assert inventory(lake)["decision_attribution"]["campaigns"] == audit["campaigns"]
+    preservation_result = preservation.run_due(lake, now=close + timedelta(seconds=7))
+    assert preservation_result["new_scores"] == 1
+    rejected = preservation_result["assessments"][0]
+    assert rejected["status"] == "RESEARCH_STRESS_REVIEW_REQUIRED"
+    assert "healthy_prediction" in rejected["failed_gates"]
+    assert not rejected["execution_authority"]
+    assert preservation.run_due(lake, now=close + timedelta(seconds=8))["new_scores"] == 0
+    assert (
+        inventory(lake)["capital_preservation"]["assessments"] == preservation_result["assessments"]
+    )
     monkeypatch.setattr(model, "FOLLOW_THRESHOLD", 0.8)
     with pytest.raises(IntegrityError, match="recipe"):
         trials.score(lake, holdout)
@@ -241,6 +255,9 @@ def test_production_threshold_joint_direction_and_execution_replication(tmp_path
     assert (
         attribution.run_due(lake, now=windows[0][0] - timedelta(seconds=10))["new_enrollments"] == 1
     )
+    assert (
+        preservation.run_due(lake, now=windows[0][0] - timedelta(seconds=5))["new_enrollments"] == 1
+    )
     assert reconstruct(windows, 12, "holdout", predict=True) == 60
     settle(lake, holdout, now=end)
     result = trials.score(lake, holdout, now=end + timedelta(seconds=1))
@@ -260,6 +277,16 @@ def test_production_threshold_joint_direction_and_execution_replication(tmp_path
     assert audit["joint_identified"] == 60
     assert audit["status"] == "JOINT_MODELED_BENEFIT"
     assert audit["leave_one_session_out_joint_bounds_bps"] == [25, 25]
+    qualified = preservation.run_due(lake, now=end + timedelta(seconds=4))
+    assert qualified["new_scores"] == 1
+    assessment = qualified["assessments"][0]
+    assert assessment["status"] == "RESEARCH_STRESS_GATES_MET"
+    assert all(assessment["gates"].values())
+    assert len(assessment["stress"]["scenarios"]) == 18
+    assert assessment["stress"]["required_scenario"]["max_shocked_decisions"] == 5
+    assert assessment["stress"]["required_scenario"]["selective_mean_bounds_bps"][0] > 0
+    assert qualified["graph_frontier"][0]["missing_stages"] == []
+    assert not assessment["portfolio_drawdown_claim"] and not assessment["ruin_probability_claim"]
     assert not result["execution_authority"] and not result["promotion_authority"]
 
 
@@ -295,7 +322,31 @@ def test_settlement_uses_one_durable_lake():
         "predictive-trials",
         "predictive-health",
         "decision-attribution",
+        "capital-preservation",
     }
     assert {c[c.index("--lake") + 1] for c in commands} == {
         "/var/lib/scorpion-research/evidence.sqlite"
     }
+
+
+def test_preservation_stress_sequence_and_missing_choice():
+    blocks = attribution._blocks(
+        [
+            ("2026-10-01", 10.0, 20.0, True),
+            ("2026-10-02", 10.0, None, None),
+            ("2026-10-03", 10.0, -20.0, True),
+        ]
+    )
+    stress = preservation.stress(blocks)
+    plain = stress["scenarios"][0]
+    assert plain["selective_mean_bounds_bps"][0] == pytest.approx(-50 / 3)
+    assert plain["normalized_path_drawdown_upper_bps_sum"] == 70
+    assert plain["normalized_path_drawdown_lower_bps_sum"] == 20
+    for shock in preservation.SHOCK_PERCENT:
+        rows = [s for s in stress["scenarios"] if s["receipt_shock_percent"] == shock]
+        assert all(
+            x["selective_mean_bounds_bps"][0] >= y["selective_mean_bounds_bps"][0]
+            for x, y in zip(rows, rows[1:], strict=False)
+        )
+    assert stress["required_scenario"]["max_shocked_decisions"] == 2
+    assert stress["required_scenario"]["normalized_path_drawdown_upper_bps_sum"] >= 70

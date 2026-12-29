@@ -13,6 +13,8 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from .capital_preservation import SOURCE as PRESERVATION_SOURCE
+from .capital_preservation import inventory as preservation_inventory
 from .decision_attribution import SOURCE as ATTRIBUTION_SOURCE
 from .decision_attribution import inventory as attribution_inventory
 from .execution_trials import SOURCE as TRIAL_SOURCE
@@ -50,6 +52,7 @@ def inventory(
     prediction_records: list[Record] = []
     health_records: list[Record] = []
     attribution_records: list[Record] = []
+    preservation_records: list[Record] = []
     projection_records: list[Record] = []
     source_receipts: dict[str, Counter[str]] = defaultdict(Counter)
     with lake.connection() as db:
@@ -73,6 +76,8 @@ def inventory(
                 projection_records.append(r)
             if b["source"] == PREDICTION_SOURCE:
                 prediction_records.append(r)
+            if b["source"] == PRESERVATION_SOURCE:
+                preservation_records.append(r)
             if b["source"] == ATTRIBUTION_SOURCE:
                 attribution_records.append(r)
             if b["source"] == HEALTH_SOURCE:
@@ -182,6 +187,9 @@ def inventory(
         "prospective_predictive_trials": prediction_inventory(prediction_records),
         "predictive_health": health_inventory(prediction_records, health_records),
         "decision_attribution": attribution_inventory(prediction_records, attribution_records),
+        "capital_preservation": preservation_inventory(
+            prediction_records, attribution_records, health_records, preservation_records
+        ),
         "stock_review_projections": projections(projection_records),
         "historical_stock_capture_sessions": [
             {

@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .capital_preservation import run_due as run_capital_preservation
 from .capture_exchange import consume_captures
 from .certification import CampaignRequirements, certify_campaign
 from .decision_attribution import run_due as run_decision_attribution
@@ -133,6 +134,9 @@ def main() -> int:
     predictions = sub.add_parser("predictive-trials")
     predictions.add_argument("--lake", type=Path, required=True)
     predictions.add_argument("--limit", type=int, default=10)
+    preservation = sub.add_parser("capital-preservation")
+    preservation.add_argument("--lake", type=Path, required=True)
+    preservation.add_argument("--limit", type=int, default=10)
     attribution = sub.add_parser("decision-attribution")
     attribution.add_argument("--lake", type=Path, required=True)
     attribution.add_argument("--limit", type=int, default=10)
@@ -196,6 +200,11 @@ def main() -> int:
         result = run_execution_trials(Lake(args.lake), limit=args.limit)
     elif args.command == "predictive-trials":
         result = run_predictive_trials(Lake(args.lake), limit=args.limit)
+    elif args.command == "capital-preservation":
+        result = run_capital_preservation(Lake(args.lake), limit=args.limit)
+        # Detailed campaign reports are durable in the evidence room, not timer logs.
+        result.pop("assessments")
+        result.pop("graph_frontier")
     elif args.command == "decision-attribution":
         result = run_decision_attribution(Lake(args.lake), limit=args.limit)
     elif args.command == "predictive-health":
