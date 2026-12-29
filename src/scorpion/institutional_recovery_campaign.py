@@ -240,30 +240,32 @@ def evaluate(envelope: dict[str, Any], expected_plan: str, issuer_key: str,
         seen[identity] = report
     rows = []
     for identity, case in sorted(cases.items()):
-        report = seen.get(identity)
+        observation = seen.get(identity)
         flags = []
-        if report is None:
+        if observation is None:
             flags.append("MISSING_OBSERVATION")
         else:
             expected_outcome = ("RECOVERED_AND_REOPENED" if case["mode"] == "RECOVER"
                                 else "EXPECTED_PIN_REJECTION")
-            if (report["started_ns"] > report["finished_ns"]
-                    or report["finished_ns"] > plan["expires_ns"]):
+            if (observation["started_ns"] > observation["finished_ns"]
+                    or observation["finished_ns"] > plan["expires_ns"]):
                 flags.append("CLOCK_OR_DEADLINE")
-            if report["elapsed_ns"] > case["max_elapsed_ns"]:
+            if observation["elapsed_ns"] > case["max_elapsed_ns"]:
                 flags.append("RESTORE_BUDGET_EXCEEDED")
-            if (report["outcome"] != expected_outcome
-                    or report["backup_report_sha256"] != case["backup_report_sha256"]):
+            if (observation["outcome"] != expected_outcome
+                    or observation["backup_report_sha256"] != case["backup_report_sha256"]):
                 flags.append("OUTCOME_NOT_DEMONSTRATED")
             if case["mode"] == "RECOVER":
-                if (report["reopened_admission_sha256"] != case["admission_sha256"]
-                        or not report["destination_present"]):
+                if (observation["reopened_admission_sha256"] != case["admission_sha256"]
+                        or not observation["destination_present"]):
                     flags.append("REOPENED_ADMISSION_NOT_DEMONSTRATED")
-            elif report["destination_present"] or report["reopened_admission_sha256"] is not None:
+            elif (observation["destination_present"]
+                  or observation["reopened_admission_sha256"] is not None):
                 flags.append("NEGATIVE_CONTROL_PUBLICATION")
         rows.append({"case_sha256": identity, "mode": case["mode"], "flags": flags,
-                     "observation_sha256": None if report is None else report["report_sha256"],
-                     "elapsed_ns": None if report is None else report["elapsed_ns"]})
+                     "observation_sha256": None if observation is None
+                     else observation["report_sha256"],
+                     "elapsed_ns": None if observation is None else observation["elapsed_ns"]})
     passed = sum(not row["flags"] for row in rows)
     result = {"schema": "scorpion.recovery-campaign-evaluation.v1",
               "authority": "RESEARCH_ONLY", "plan_sha256": expected_plan, "as_of_ns": as_of_ns,
