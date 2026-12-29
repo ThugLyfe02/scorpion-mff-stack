@@ -13,9 +13,13 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from .ledger import GENESIS, IntegrityError, Lake, canonical, digest
+from .execution_trials import SOURCE as TRIAL_SOURCE
+from .execution_trials import inventory as trial_inventory
+from .ledger import GENESIS, IntegrityError, Lake, Record, canonical, digest
 from .observatory import compare_campaigns
 from .registered import SOURCE
+from .stock_review_projection import KINDS as PROJECTION_KINDS
+from .stock_review_projection import projections
 
 
 def inventory(
@@ -36,6 +40,8 @@ def inventory(
     stock_captures: dict[tuple[str, str], dict[str, Any]] = {}
     seals: dict[str, str] = {}
     reports: dict[str, dict[str, Any]] = {}
+    trial_records: list[Record] = []
+    projection_records: list[Record] = []
     source_receipts: dict[str, Counter[str]] = defaultdict(Counter)
     with lake.connection() as db:
         db.execute("BEGIN")
@@ -54,6 +60,10 @@ def inventory(
             p = b["payload"]
             counts[(kind, provenance)] += 1
             days[r.ingested[:10]][provenance] += 1
+            if kind in PROJECTION_KINDS:
+                projection_records.append(r)
+            if b["source"] == TRIAL_SOURCE:
+                trial_records.append(r)
             if b["source"] == SOURCE:
                 if kind == "CAMPAIGN_REGISTRATION":
                     registration_payloads[r.event_id] = p
@@ -153,6 +163,8 @@ def inventory(
         ],
         "registered_campaigns": campaigns,
         "research_observatory": compare_campaigns(comparable),
+        "prospective_execution_trials": trial_inventory(tuple(trial_records)),
+        "stock_review_projections": projections(projection_records),
         "historical_stock_capture_sessions": [
             {
                 "source_hash": key[0],

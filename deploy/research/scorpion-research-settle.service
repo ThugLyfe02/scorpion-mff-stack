@@ -7,6 +7,7 @@ User=scorpion-research
 Group=scorpion-research
 UMask=0077
 ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops settle-due --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops execution-trials --lake /var/lib/scorpion-research/evidence.sqlite
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict

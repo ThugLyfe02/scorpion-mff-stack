@@ -16,6 +16,7 @@ from .capture_exchange import consume_captures
 from .certification import CampaignRequirements, certify_campaign
 from .deployment import file_hash, publish_bundle, read_health, run_campaign_service, verify_bundle
 from .evidence_room import publish_inventory
+from .execution_trials import run_due as run_execution_trials
 from .ledger import Lake, digest
 from .live_quotes import QuoteFeedPolicy, run_databento
 from .registered import register, settle, settle_due
@@ -122,6 +123,9 @@ def main() -> int:
             settle_cmd.add_argument("--registration", required=True)
         else:
             settle_cmd.add_argument("--limit", type=int, default=10)
+    trials = sub.add_parser("execution-trials")
+    trials.add_argument("--lake", type=Path, required=True)
+    trials.add_argument("--limit", type=int, default=10)
     for name in ("backup", "verify-backup", "evidence-room"):
         cmd = sub.add_parser(name)
         cmd.add_argument("--destination", type=Path, required=True)
@@ -169,6 +173,8 @@ def main() -> int:
         result = settle(Lake(args.lake), args.registration)
     elif args.command == "settle-due":
         result = settle_due(Lake(args.lake), limit=args.limit)
+    elif args.command == "execution-trials":
+        result = run_execution_trials(Lake(args.lake), limit=args.limit)
     elif args.command == "verify-backup":
         result = verify_bundle(args.destination, retained_anchor=_anchor(args))
     elif args.command == "health":

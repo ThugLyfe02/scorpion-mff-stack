@@ -203,3 +203,63 @@ def test_capture_empty_session_in_private_evidence_room(tmp_path):
     assert rows[0]["zero_supplied_outcomes"] is True
     assert rows[0]["artifact_states"] == ["CURRICULUM_ABSENT"]
     assert rows[1]["receipts"] == 2 and rows[1]["zero_supplied_outcomes"] is False
+
+
+def test_cross_system_review_projection_exact_receipt_covered_prefix(tmp_path):
+    from scorpion.compound.evidence_room import inventory
+
+    lake, obs, raw = init(tmp_path)
+    import_delta(lake, raw, stream=STREAM, now=T)
+    assert inventory(lake)["stock_review_projections"] == []
+    batch = capture_batch(obs)
+    import_capture_delta(lake, batch, stream=STREAM, now=T)
+    report = inventory(lake)["stock_review_projections"][0]
+    units = []
+    for entry in obs["records"]:
+        body = entry["body"]
+        p = body["payload"]
+        ids = [
+            r["body"]["capture_id"]
+            for r in batch["records"]
+            if body["source_id"] in r["body"]["observation_ids"]
+        ]
+        units.append(
+            {
+                "unit_id": digest([DAY, body["subject"]]),
+                "session": DAY,
+                "cohort": "QUARANTINE",
+                "quarantine_reasons": ["UNKNOWN_REPORTED_REGIME", "UNKNOWN_FLOAT"],
+                "observation_ids": [body["source_id"]],
+                "capture_ids": sorted(ids),
+                "semantic_variant_ids": [
+                    digest({k: v for k, v in p.items() if k != "source_row_hash"})
+                ],
+                "reported_context_ids": [
+                    digest(
+                        {
+                            k: p[k]
+                            for k in (
+                                "lane",
+                                "regime",
+                                "morning_bucket",
+                                "float_known",
+                                "regime_unknown",
+                            )
+                        }
+                    )
+                ],
+            }
+        )
+    expected = digest(
+        {
+            "schema": "scorpion.stock.review-projection.v1",
+            "observation_anchor": [2, obs["end_hash"]],
+            "receipt_anchor": [3, batch["end_hash"]],
+            "units": sorted(units, key=lambda u: u["unit_id"]),
+        }
+    )
+    assert report["review_projection_hash"] == expected
+    assert report["cohorts"] == {"QUARANTINE": 2}
+    assert report["publisher_summary_used"] is False
+    assert report["source_artifact_bytes_verified"] is False
+    assert report["execution_authority"] is False
