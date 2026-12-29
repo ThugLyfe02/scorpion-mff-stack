@@ -17,6 +17,8 @@ from .execution_trials import SOURCE as TRIAL_SOURCE
 from .execution_trials import inventory as trial_inventory
 from .ledger import GENESIS, IntegrityError, Lake, Record, canonical, digest
 from .observatory import compare_campaigns
+from .predictive_health import SOURCE as HEALTH_SOURCE
+from .predictive_health import inventory as health_inventory
 from .predictive_trials import SOURCE as PREDICTION_SOURCE
 from .predictive_trials import inventory as prediction_inventory
 from .registered import SOURCE
@@ -44,6 +46,7 @@ def inventory(
     reports: dict[str, dict[str, Any]] = {}
     trial_records: list[Record] = []
     prediction_records: list[Record] = []
+    health_records: list[Record] = []
     projection_records: list[Record] = []
     source_receipts: dict[str, Counter[str]] = defaultdict(Counter)
     with lake.connection() as db:
@@ -67,6 +70,8 @@ def inventory(
                 projection_records.append(r)
             if b["source"] == PREDICTION_SOURCE:
                 prediction_records.append(r)
+            if b["source"] == HEALTH_SOURCE:
+                health_records.append(r)
             if b["source"] == TRIAL_SOURCE:
                 trial_records.append(r)
             if b["source"] == SOURCE:
@@ -170,6 +175,7 @@ def inventory(
         "research_observatory": compare_campaigns(comparable),
         "prospective_execution_trials": trial_inventory(tuple(trial_records)),
         "prospective_predictive_trials": prediction_inventory(prediction_records),
+        "predictive_health": health_inventory(prediction_records, health_records),
         "stock_review_projections": projections(projection_records),
         "historical_stock_capture_sessions": [
             {

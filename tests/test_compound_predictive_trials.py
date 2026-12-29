@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from test_compound_registered_evidence import P, event, pulses, quote, reg
 
+from scorpion.compound import predictive_health as health
 from scorpion.compound import predictive_model as model
 from scorpion.compound import predictive_trials as trials
 from scorpion.compound.evidence_room import inventory
@@ -135,6 +136,8 @@ def test_actual_ledger_prospective_receipts_and_late_miss(tmp_path, monkeypatch)
     plan = trials.freeze(lake, holdout, now=windows[0][0] - timedelta(seconds=30))
     assert plan["status"] == "FROZEN"
     assert plan["discovery"]["model"]["name"] == "CONTEXT_CALIBRATION"
+    monitor = health.run_due(lake, now=windows[0][0] - timedelta(seconds=20))
+    assert monitor["new_enrollments"] == 1 and monitor["pending"] == 1
     replay(lake, windows, 4, "test", predict=True, miss_first=True, reverse=True)
     settle(lake, holdout, now=close)
     score = trials.score(lake, holdout, now=close + timedelta(seconds=1))
@@ -150,6 +153,15 @@ def test_actual_ledger_prospective_receipts_and_late_miss(tmp_path, monkeypatch)
     assert view["trials"][0]["durability_receipts"] == 7
     assert view["trials"][0]["outcome_status"] == "REPLICATION_NOT_MET"
     assert view["trials"][0]["direction_coverage"] == 7 / 8
+    monitor = health.run_due(lake, now=close + timedelta(seconds=3))
+    assert monitor["new_assessments"] == 1 and monitor["pending"] == 0
+    latest = monitor["scopes"][0]["latest"]
+    assert latest["status"] == "RESEARCH_QUARANTINE_REVIEW"
+    assert "DIRECTION_COVERAGE_DEFICIT" in latest["reasons"]
+    assert latest["prediction_result_id"] == score["result_id"]
+    assert latest["actual_fill_claim"] is False
+    assert health.run_due(lake, now=close + timedelta(seconds=4))["new_assessments"] == 0
+    assert inventory(lake)["predictive_health"]["scopes"] == monitor["scopes"]
     monkeypatch.setattr(model, "FOLLOW_THRESHOLD", 0.8)
     with pytest.raises(IntegrityError, match="recipe"):
         trials.score(lake, holdout)
@@ -215,6 +227,7 @@ def test_production_threshold_joint_direction_and_execution_replication(tmp_path
     holdout, windows, end = register(lake, T + timedelta(days=7), 5, 12)
     plan = trials.freeze(lake, holdout, now=windows[0][0] - timedelta(seconds=30))
     assert plan["discovery"]["model"]["name"] == "CONTEXT_CALIBRATION"
+    assert health.run_due(lake, now=windows[0][0] - timedelta(seconds=20))["new_enrollments"] == 1
     assert reconstruct(windows, 12, "holdout", predict=True) == 60
     settle(lake, holdout, now=end)
     result = trials.score(lake, holdout, now=end + timedelta(seconds=1))
@@ -224,4 +237,7 @@ def test_production_threshold_joint_direction_and_execution_replication(tmp_path
     assert result["metrics"]["issued"] == 30
     assert result["metrics"]["execution_lower_bps"] == 25
     assert result["metrics"]["issued_direction_accuracy"] == 1
+    monitor = health.run_due(lake, now=end + timedelta(seconds=2))
+    assert monitor["new_assessments"] == 1
+    assert monitor["scopes"][0]["latest"]["status"] == "DESCRIPTIVE_HEALTHY"
     assert not result["execution_authority"] and not result["promotion_authority"]
