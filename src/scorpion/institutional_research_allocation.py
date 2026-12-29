@@ -184,8 +184,8 @@ def advise(registry: Registry, manifest: dict[str, Any], *,
             raise ValueError("research allocation incomparable proposal scope")
         cost = integer(proposal["maximum_cost_microusd"], 1, policy["budget_microusd"])
         history, score = _history(registry, plan, cost)
-        row = {"reservation_sha256": stable_hash(proposal), "history": history,
-               "maximum_cost_microusd": cost, "status": "REVIEW_REQUIRED"}
+        row: dict[str, Any] = {"reservation_sha256": stable_hash(proposal), "history": history,
+                               "maximum_cost_microusd": cost, "status": "REVIEW_REQUIRED"}
         # Exercise precisely the existing journal admission logic on a copy.
         try:
             deepcopy(registry).consume(proposal)
