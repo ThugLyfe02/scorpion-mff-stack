@@ -8,6 +8,7 @@ Group=scorpion-research
 UMask=0077
 ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops settle-due --lake /var/lib/scorpion-research/evidence.sqlite
 ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops execution-trials --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops execution-genome --lake /var/lib/scorpion-research/evidence.sqlite
 ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops predictive-trials --lake /var/lib/scorpion-research/evidence.sqlite
 ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops predictive-health --lake /var/lib/scorpion-research/evidence.sqlite
 ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops decision-attribution --lake /var/lib/scorpion-research/evidence.sqlite

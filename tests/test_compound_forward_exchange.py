@@ -154,3 +154,75 @@ def test_wrong_key_no_admission_and_future_cutoff(tmp_path):
     with pytest.raises(IntegrityError, match="receiver time"):
         import_forward(lake, value, stream=STREAM, now=datetime(2025, 1, 1, tzinfo=UTC))
     assert lake.head()[0] == 0
+
+
+def _with_scores(
+    previous, cert, *, brier=0.2, calibrated=0, calibrated_brier=None, issued=0, issued_accuracy=None
+):
+    scope = cert["scopes"][0]
+    n = scope["scored"]
+    q = {
+        "scope_hash": scope["scope_hash"],
+        "calibrated_scored": calibrated,
+        "issued_scored": issued,
+        "brier": brier if n else None,
+        "prior_brier": 0.25 if n else None,
+        "calibrated_brier": calibrated_brier,
+        "calibrated_prior_brier": 0.25 if calibrated else None,
+        "issued_direction_accuracy": issued_accuracy,
+        "prior_improvement_lower": 0.25 - brier if n else None,
+        "prior_improvement_upper": 0.25 - brier if n else None,
+        "neutral_improvement_lower": 0.25 - brier if n else None,
+        "neutral_improvement_upper": 0.25 - brier if n else None,
+    }
+    return c.make_batch(previous, cert, [q])
+
+
+def test_checkpoint_conserves_scored_mass_and_exposes_new_label_yield(tmp_path):
+    lake = Lake(tmp_path / "ledger")
+    one = certificate(1, 2)
+    first = _with_scores(c.GENESIS_ACK, one, brier=0.2, calibrated=1, calibrated_brier=0.2)
+    import_forward(lake, first, stream=STREAM, now=NOW)
+    head = lake.head()
+    # Signed, structurally valid cumulative checkpoint but no new scored rows.
+    two = certificate(2, 2)
+    rewritten = _with_scores(c.endpoint(one), two, brier=0.1, calibrated=1, calibrated_brier=0.2)
+    with pytest.raises(IntegrityError, match="score mass"):
+        import_forward(lake, rewritten, stream=STREAM, now=NOW)
+    subset_rewrite = _with_scores(c.endpoint(one), two, brier=0.2, calibrated=2, calibrated_brier=0.2)
+    with pytest.raises(IntegrityError, match="subset"):
+        import_forward(lake, subset_rewrite, stream=STREAM, now=NOW)
+    # New overall score mass +0.2 but calibrated score mass +0.8 would
+    # subtract loss from the previously scored uncalibrated complement.
+    three = certificate(2, 3)
+    subset_impossible = _with_scores(
+        c.endpoint(one), three, brier=0.2, calibrated=2, calibrated_brier=0.5
+    )
+    with pytest.raises(IntegrityError, match="score mass"):
+        import_forward(lake, subset_impossible, stream=STREAM, now=NOW)
+    assert lake.head() == head
+    genuine = _with_scores(c.endpoint(one), three, brier=0.7 / 3, calibrated=2, calibrated_brier=0.25)
+    import_forward(lake, genuine, stream=STREAM, now=NOW)
+    increments = inventory(lake)["forward_knowledge_imports"]["streams"][0][
+        "recent_knowledge_increments"
+    ]
+    latest = increments[-1]["scope_increments"][0]
+    assert latest["new_scored"] == 1 and latest["new_calibrated_scored"] == 1
+    assert latest["arriving_brier"] == pytest.approx(0.3)
+    assert latest["arriving_prior_improvement"] == pytest.approx(-0.05)
+    assert increments[-1]["time_basis"] == "CHECKPOINT_RESOLUTION_ARRIVAL_NOT_MARKET_SESSION"
+
+
+def test_issued_accuracy_must_conserve_integer_correctness(tmp_path):
+    lake = Lake(tmp_path / "ledger")
+    one = certificate(1, 2)
+    false_accuracy = _with_scores(c.GENESIS_ACK, one, issued=2, issued_accuracy=0.25)
+    with pytest.raises(IntegrityError, match="integer correct"):
+        import_forward(lake, false_accuracy, stream=STREAM, now=NOW)
+    genuine = _with_scores(c.GENESIS_ACK, one, issued=2, issued_accuracy=0.5)
+    import_forward(lake, genuine, stream=STREAM, now=NOW)
+    two = certificate(2, 3)
+    false_emergence = _with_scores(c.endpoint(one), two, issued=3, issued_accuracy=1.0)
+    with pytest.raises(IntegrityError, match="new issued labels"):
+        import_forward(lake, false_emergence, stream=STREAM, now=NOW)
+    assert lake.head()[0] == 1

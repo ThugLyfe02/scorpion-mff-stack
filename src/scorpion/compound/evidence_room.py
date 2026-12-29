@@ -17,6 +17,8 @@ from .capital_preservation import SOURCE as PRESERVATION_SOURCE
 from .capital_preservation import inventory as preservation_inventory
 from .decision_attribution import SOURCE as ATTRIBUTION_SOURCE
 from .decision_attribution import inventory as attribution_inventory
+from .execution_genome import SOURCE as GENOME_SOURCE
+from .execution_genome import inventory as genome_inventory
 from .execution_trials import SOURCE as TRIAL_SOURCE
 from .execution_trials import inventory as trial_inventory
 from .forward_exchange import KIND as FORWARD_KIND
@@ -51,6 +53,7 @@ def inventory(
     seals: dict[str, str] = {}
     reports: dict[str, dict[str, Any]] = {}
     trial_records: list[Record] = []
+    genome_records: list[Record] = []
     prediction_records: list[Record] = []
     health_records: list[Record] = []
     attribution_records: list[Record] = []
@@ -87,6 +90,8 @@ def inventory(
                 attribution_records.append(r)
             if b["source"] == HEALTH_SOURCE:
                 health_records.append(r)
+            if b["source"] == GENOME_SOURCE:
+                genome_records.append(r)
             if b["source"] == TRIAL_SOURCE:
                 trial_records.append(r)
             if b["source"] == SOURCE:
@@ -189,6 +194,7 @@ def inventory(
         "registered_campaigns": campaigns,
         "research_observatory": compare_campaigns(comparable),
         "prospective_execution_trials": trial_inventory(tuple(trial_records)),
+        "liquidity_execution_genome": genome_inventory(genome_records),
         "prospective_predictive_trials": prediction_inventory(prediction_records),
         "predictive_health": health_inventory(prediction_records, health_records),
         "decision_attribution": attribution_inventory(prediction_records, attribution_records),

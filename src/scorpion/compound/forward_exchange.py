@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from collections.abc import Iterable
 from datetime import UTC, datetime
@@ -16,6 +17,117 @@ SOURCE = "stock-forward-certificate:"
 KIND = "STOCK_FORWARD_CERTIFICATE"
 
 
+# Aggregate checkpoints must conserve already-scored loss mass. A new snapshot
+# with no resolved outcome cannot revise an immutable previously scored Brier.
+# This strengthens admission without changing the wire or scanner recipe.
+def _mass(metric: float | None, n: int) -> float:
+    return float(metric) * n if metric is not None else 0.0
+
+
+def _bounded_increment(old: float, new: float, n: int, *, scale: int) -> float:
+    delta = new - old
+    tolerance = max(1e-12, 8 * math.ulp(float(max(1, scale))))
+    if not math.isfinite(delta) or delta < -tolerance or delta > n + tolerance:
+        raise IntegrityError("forward score mass cannot arise from newly scored outcomes")
+    return min(float(n), max(0.0, delta))
+
+
+def _correct_mass(accuracy: float | None, n: int) -> int:
+    value = _mass(accuracy, n)
+    rounded = round(value)
+    if abs(value - rounded) > max(1e-12, 8 * math.ulp(float(max(1, n)))):
+        raise IntegrityError("forward accuracy does not identify an integer correct count")
+    return rounded
+
+
+def knowledge_increment(prior: dict[str, Any] | None, current: dict[str, Any]) -> dict[str, Any]:
+    """Measure evidence arrival, not market-time returns or independent observations.
+
+    Check both full scores and calibrated subsets (plus their complements).
+    Adding rows cannot subtract historical score mass, even if the supplier
+    signs a structurally valid cumulative checkpoint.
+    """
+    old_cert = prior["certificate"] if prior else None
+    cert = current["certificate"]
+    old_scopes = {s["scope_hash"]: s for s in old_cert["scopes"]} if old_cert else {}
+    old_quality = {q["scope_hash"]: q for q in prior["quality"]} if prior else {}
+    scopes = []
+    for scope, quality in zip(cert["scopes"], current["quality"], strict=True):
+        identity = scope["scope_hash"]
+        before = old_scopes.get(identity, {})
+        q0 = old_quality.get(identity, {})
+        snapshots = scope["snapshots"] - before.get("snapshots", 0)
+        forecasts = scope["forecast_count"] - before.get("forecast_count", 0)
+        candidates = scope["candidate_symbols"] - before.get("candidate_symbols", 0)
+        n0, n1 = before.get("scored", 0), scope["scored"]
+        n = n1 - n0
+        c0, c1 = q0.get("calibrated_scored", 0), quality["calibrated_scored"]
+        i0, i1 = q0.get("issued_scored", 0), quality["issued_scored"]
+        c, i = c1 - c0, i1 - i0
+        if (
+            min(snapshots, forecasts, candidates, n, c, i) < 0
+            or forecasts > candidates
+            or (snapshots == 0 and (forecasts or candidates))
+            or c > n
+            or i > n
+        ):
+            raise IntegrityError("forward immutable cohort or score subset regressed")
+        masses = {}
+        for key in ("brier", "prior_brier"):
+            a0, a1 = _mass(q0.get(key), n0), _mass(quality[key], n1)
+            b0 = _mass(q0.get("calibrated_" + key), c0)
+            b1 = _mass(quality["calibrated_" + key], c1)
+            total = _bounded_increment(a0, a1, n, scale=n1)
+            calibrated = _bounded_increment(b0, b1, c, scale=n1)
+            _bounded_increment(a0 - b0, a1 - b1, n - c, scale=n1)
+            masses[key] = total
+            masses["calibrated_" + key] = calibrated
+        correct = _correct_mass(quality["issued_direction_accuracy"], i1) - _correct_mass(
+            q0.get("issued_direction_accuracy"), i0
+        )
+        if not 0 <= correct <= i:
+            raise IntegrityError("forward issued correctness cannot arise from new issued labels")
+        scopes.append(
+            {
+                "scope_hash": identity,
+                "new_snapshots": snapshots,
+                "new_candidates": candidates,
+                "new_forecasts": forecasts,
+                "new_scored": n,
+                "new_calibrated_scored": c,
+                "new_issued_scored": i,
+                "new_issued_correct": correct,
+                "net_closed_unknown_change": scope["unknown_closed"]
+                - before.get("unknown_closed", 0),
+                "arriving_brier": masses["brier"] / n if n else None,
+                "arriving_prior_brier": masses["prior_brier"] / n if n else None,
+                "arriving_prior_improvement": (masses["prior_brier"] - masses["brier"]) / n
+                if n
+                else None,
+                "arriving_calibrated_brier": masses["calibrated_brier"] / c if c else None,
+                "arriving_calibrated_prior_brier": masses["calibrated_prior_brier"] / c
+                if c
+                else None,
+                "arriving_issued_accuracy": correct / i if i else None,
+            }
+        )
+    labels = cert["label_count"] - (old_cert["label_count"] if old_cert else 0)
+    if sum(s["new_scored"] for s in scopes) > labels:
+        raise IntegrityError("newly scored outcomes exceed new label events")
+    start = contract.endpoint(old_cert) if old_cert else contract.GENESIS_ACK
+    return {
+        "prior_endpoint": start,
+        "endpoint": contract.endpoint(cert),
+        "new_label_records": labels,
+        "initial_catchup_not_incremental_market_time": prior is None,
+        "scope_increments": scopes,
+        "time_basis": "CHECKPOINT_RESOLUTION_ARRIVAL_NOT_MARKET_SESSION",
+        "independent_market_validation": False,
+        "statistical_significance_claim": False,
+        **contract.AUTHORITY,
+    }
+
+
 def _check(record: Record, prior: dict[str, Any] | None) -> dict[str, Any]:
     p = contract.batch(record.body["payload"])
     expected = contract.endpoint(prior["certificate"]) if prior else contract.GENESIS_ACK
@@ -25,6 +137,7 @@ def _check(record: Record, prior: dict[str, Any] | None) -> dict[str, Any]:
         raise IntegrityError("forward import record identity mismatch")
     if prior:
         contract.progression(prior["certificate"], p["certificate"])
+    knowledge_increment(prior, p)
     return p
 
 
@@ -61,6 +174,7 @@ def import_forward(
         cert = batch["certificate"]
         if previous:
             contract.progression(previous["certificate"], cert)
+        knowledge_increment(previous, batch)
         stamp = utc(now or datetime.now(UTC))
         if contract.stamp(cert["evaluation_cutoff"]) > contract.stamp(stamp):
             raise IntegrityError("certificate cutoff exceeds receiver time")
@@ -139,6 +253,11 @@ def inventory(records: Iterable[Record]) -> dict[str, Any]:
     for stream, chain in sorted(streams.items()):
         latest = chain[-1]["certificate"]
         first = chain[0]["certificate"]
+        # Keep the public inventory bounded; the complete immutable checkpoints
+        # remain in the ledger. The first increment is historical catch-up.
+        recent = []
+        for j in range(max(0, len(chain) - 10), len(chain)):
+            recent.append(knowledge_increment(chain[j - 1] if j else None, chain[j]))
         result.append(
             {
                 "stream_hash": contract.digest(stream),
@@ -156,6 +275,8 @@ def inventory(records: Iterable[Record]) -> dict[str, Any]:
                     for s, q in zip(latest["scopes"], chain[-1]["quality"], strict=True)
                 ],
                 "observed_scope_count": len(latest["scopes"]),
+                "recent_knowledge_increments": recent,
+                "score_mass_conservation_checked": True,
                 "additional_journal_events_since_first": (
                     latest["journal_anchor"][0] - first["journal_anchor"][0]
                 ),

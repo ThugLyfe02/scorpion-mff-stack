@@ -319,6 +319,7 @@ def test_settlement_uses_one_durable_lake():
     assert {c[1] for c in commands} == {
         "settle-due",
         "execution-trials",
+        "execution-genome",
         "predictive-trials",
         "predictive-health",
         "decision-attribution",

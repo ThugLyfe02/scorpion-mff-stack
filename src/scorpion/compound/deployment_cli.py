@@ -18,6 +18,7 @@ from .certification import CampaignRequirements, certify_campaign
 from .decision_attribution import run_due as run_decision_attribution
 from .deployment import file_hash, publish_bundle, read_health, run_campaign_service, verify_bundle
 from .evidence_room import publish_inventory
+from .execution_genome import run_due as run_execution_genome
 from .execution_trials import run_due as run_execution_trials
 from .forward_exchange import consume_forward
 from .ledger import Lake, digest
@@ -132,6 +133,9 @@ def main() -> int:
     trials = sub.add_parser("execution-trials")
     trials.add_argument("--lake", type=Path, required=True)
     trials.add_argument("--limit", type=int, default=10)
+    genome = sub.add_parser("execution-genome")
+    genome.add_argument("--lake", type=Path, required=True)
+    genome.add_argument("--limit", type=int, default=10)
     predictions = sub.add_parser("predictive-trials")
     predictions.add_argument("--lake", type=Path, required=True)
     predictions.add_argument("--limit", type=int, default=10)
@@ -200,6 +204,8 @@ def main() -> int:
         result = settle_due(Lake(args.lake), limit=args.limit)
     elif args.command == "execution-trials":
         result = run_execution_trials(Lake(args.lake), limit=args.limit)
+    elif args.command == "execution-genome":
+        result = run_execution_genome(Lake(args.lake), limit=args.limit)
     elif args.command == "predictive-trials":
         result = run_predictive_trials(Lake(args.lake), limit=args.limit)
     elif args.command == "capital-preservation":
