@@ -14,8 +14,10 @@ from typing import Any
 
 from .certification import CampaignRequirements, certify_campaign
 from .deployment import file_hash, publish_bundle, read_health, run_campaign_service, verify_bundle
+from .evidence_room import publish_inventory
 from .ledger import Lake, digest
 from .live_quotes import QuoteFeedPolicy, run_databento
+from .registered import register, settle, settle_due
 from .runtime_feed import RuntimeFeedPolicy, RuntimeSignalFeed
 from .spool import consume_pending
 from .supervisor import ResearchPolicy
@@ -104,12 +106,27 @@ def main() -> int:
             cmd.add_argument("--start", required=True, type=datetime.fromisoformat)
             cmd.add_argument("--end", required=True, type=datetime.fromisoformat)
             cmd.add_argument("--through", type=int)
-    for name in ("backup", "verify-backup"):
+    registration = sub.add_parser("register")
+    registration.add_argument("--config", type=Path, required=True)
+    registration.add_argument("--lake", type=Path, required=True)
+    registration.add_argument("--start", required=True, type=datetime.fromisoformat)
+    registration.add_argument("--end", required=True, type=datetime.fromisoformat)
+    registration.add_argument("--calendar", type=Path, required=True)
+    registration.add_argument("--max-pulse-gap", type=int, default=90)
+    registration.add_argument("--processing-grace", type=int, default=120)
+    for name in ("settle", "settle-due"):
+        settle_cmd = sub.add_parser(name)
+        settle_cmd.add_argument("--lake", type=Path, required=True)
+        if name == "settle":
+            settle_cmd.add_argument("--registration", required=True)
+        else:
+            settle_cmd.add_argument("--limit", type=int, default=10)
+    for name in ("backup", "verify-backup", "evidence-room"):
         cmd = sub.add_parser(name)
         cmd.add_argument("--destination", type=Path, required=True)
         cmd.add_argument("--anchor-seq", type=int)
         cmd.add_argument("--anchor-hash")
-        if name == "backup":
+        if name in {"backup", "evidence-room"}:
             cmd.add_argument("--lake", required=True, type=Path)
     health = sub.add_parser("health")
     health.add_argument("--heartbeat", type=Path, required=True)
@@ -125,12 +142,39 @@ def main() -> int:
     result: dict[str, Any]
     if args.command == "code-fingerprint":
         result = {"code_hash": code_fingerprint()}
+    elif args.command == "register":
+        cfg = DeploymentConfig.read(args.config)
+        windows = json.loads(args.calendar.read_text(encoding="utf8"))
+        result = {
+            "registration_id": register(
+                Lake(args.lake),
+                cfg.pipeline,
+                cfg.research,
+                cfg.requirements,
+                start=args.start,
+                end=args.end,
+                coverage_windows=[
+                    (datetime.fromisoformat(a), datetime.fromisoformat(b)) for a, b in windows
+                ],
+                runtime_policy_hash=digest(cfg.runtime.checked()),
+                subscription_hash=digest(cfg.quotes.contracts()),
+                max_pulse_gap_seconds=args.max_pulse_gap,
+                processing_grace_seconds=args.processing_grace,
+            ),
+            "execution_authority": False,
+        }
+    elif args.command == "settle":
+        result = settle(Lake(args.lake), args.registration)
+    elif args.command == "settle-due":
+        result = settle_due(Lake(args.lake), limit=args.limit)
     elif args.command == "verify-backup":
         result = verify_bundle(args.destination, retained_anchor=_anchor(args))
     elif args.command == "health":
         result = read_health(args.heartbeat, max_age_seconds=args.max_age)
         print(json.dumps(result, sort_keys=True))
         return 0 if result["healthy"] else 1
+    elif args.command == "evidence-room":
+        result = publish_inventory(Lake(args.lake), args.destination, retained_anchor=_anchor(args))
     elif args.command == "backup":
         result = publish_bundle(Lake(args.lake), args.destination, retained_anchor=_anchor(args))
     elif args.command == "stock-poll":

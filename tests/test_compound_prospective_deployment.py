@@ -283,6 +283,8 @@ def test_vendor_session_ack_stop_and_gap_failure(tmp_path):
     )
     counts = consume_records(recorder, frames, max_records=1, **kwargs)
     assert counts["quotes"] == counts["mapping"] == 1
+    actions = [r.body["payload"]["action"] for r in lake.records(kind="OBSERVATION_CHECKPOINT")]
+    assert actions == ["START", "HEARTBEAT", "STOP"]
     bad = LiveQuoteRecorder(lake, QP)
     with pytest.raises(IntegrityError, match="warning"):
         consume_records(bad, [System(code=2)], **kwargs)
@@ -320,3 +322,19 @@ def test_forged_scoring_with_valid_ledger_hash_is_detected(tmp_path):
         audit_campaign(
             lake, "p", POLICY, CampaignRequirements(1, 1), start=T, end=T + timedelta(seconds=1)
         )
+
+
+def test_idle_runtime_receipts_prove_polling_without_inventing_signals(tmp_path):
+    runtime = tmp_path / "runtime.sqlite"
+    Store(runtime)
+    lake = Lake(tmp_path / "evidence.sqlite")
+    feed = RuntimeSignalFeed(lake, runtime, RP)
+    feed.poll(now=T)
+    feed.poll(now=T + timedelta(seconds=1))
+    feed.poll(now=T + timedelta(seconds=2))
+    feed.poll(now=T + timedelta(seconds=31))
+    checkpoints = [r.body["payload"] for r in lake.records(kind="OBSERVATION_CHECKPOINT")]
+    assert [c["mode"] for c in checkpoints] == ["ARM_AT_TIP", "HEARTBEAT", "HEARTBEAT"]
+    assert checkpoints[0]["caught_up"] is False
+    assert all(c["caught_up"] is True for c in checkpoints[1:])
+    assert not lake.records(kind="SIGNAL")

@@ -1,0 +1,186 @@
+"""Automatically produced diligence inventory from one verified ledger prefix.
+
+Summaries deliberately omit subjects, source names, order details, credentials and
+private messages. Public distribution still requires data-license review. Local
+hashes establish continuity relative to a retained anchor, not external timestamping.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any
+
+from .ledger import GENESIS, IntegrityError, Lake, canonical, digest
+from .registered import SOURCE
+
+
+def inventory(
+    lake: Lake,
+    *,
+    retained_anchor: tuple[int, str] | None = None,
+) -> dict[str, Any]:
+    anchor = lake.verify(retained_anchor)
+    last = None
+    previous = GENESIS
+    sequence = 0
+    counts: Counter[tuple[str, str]] = Counter()
+    days: dict[str, Counter[str]] = defaultdict(Counter)
+    stock_units: dict[tuple[str, str], set[bool]] = defaultdict(set)
+    registrations: dict[str, dict[str, Any]] = {}
+    seals: dict[str, str] = {}
+    reports: dict[str, dict[str, Any]] = {}
+    source_receipts: dict[str, Counter[str]] = defaultdict(Counter)
+    with lake.connection() as db:
+        db.execute("BEGIN")
+        for row in db.execute(
+            "SELECT * FROM compound_events WHERE seq<=? ORDER BY seq", (anchor[0],)
+        ):
+            r = Lake._record(row)
+            sequence += 1
+            if r.seq != sequence:
+                raise IntegrityError("inventory sequence gap")
+            r.verify(previous)
+            previous = r.digest
+            last = r
+            b = r.body
+            kind, provenance = b["kind"], b["provenance"]
+            p = b["payload"]
+            counts[(kind, provenance)] += 1
+            days[r.ingested[:10]][provenance] += 1
+            if b["source"] == SOURCE:
+                if kind == "CAMPAIGN_REGISTRATION":
+                    registrations[r.event_id] = {
+                        "registration_id": r.event_id,
+                        "interval": p["interval"],
+                        "settlement_cutoff": p["settlement_cutoff"],
+                        "requirements": p["requirements"],
+                        "producer_code_hash": p["policy"]["code_hash"],
+                        "verifier_hash": p["verifier_hash"],
+                    }
+                elif kind == "CAMPAIGN_SEAL":
+                    rid = p["registration_id"]
+                    if rid not in registrations or rid in seals:
+                        raise IntegrityError("orphaned or duplicate campaign seal")
+                    seals[rid] = r.event_id
+                elif kind == "CAMPAIGN_EVIDENCE":
+                    rid = p["registration_id"]
+                    if (
+                        rid not in seals
+                        or rid in reports
+                        or p["seal_id"] != seals[rid]
+                        or p["execution_authority"] is not False
+                        or p["promotion_authority"] is not False
+                    ):
+                        raise IntegrityError("unlinked campaign evidence in inventory")
+                    reports[rid] = {
+                        "evidence_id": r.event_id,
+                        "seal_id": seals[rid],
+                        "status": p["status"],
+                        "eligible_signals": p["eligible_signals"],
+                        "scored": p["scored"],
+                        "missing": p["missing"],
+                        "coverage": p["coverage"],
+                        "worst_case_missing_adjusted_improvement": p[
+                            "worst_case_missing_adjusted_improvement"
+                        ],
+                        "local_liveness": p["observation_coverage"]["complete"],
+                        "verified_execution_grids": p["execution_evidence"]["verified_grids"],
+                        "gates": p["gates"],
+                    }
+            elif kind == "STOCK_OBSERVATION" and provenance == "HISTORICAL":
+                # Historical rows are not independent trials; count conservative symbol-days.
+                stock_units[(b["occurred"][:10], b["subject"])].add(
+                    p.get("negative_observation") is True
+                )
+            if kind in {"QUOTE", "SIGNAL", "REJECTION", "OBSERVATION_CHECKPOINT", "INCIDENT"}:
+                source_receipts[digest(b["source"])][kind + ":" + provenance] += 1
+        db.commit()
+    if ((last.seq, last.digest) if last else (0, GENESIS)) != anchor:
+        raise IntegrityError("evidence inventory prefix changed")
+    campaigns = [
+        {
+            **value,
+            **reports.get(
+                key,
+                {
+                    "status": "SEALED_UNSETTLED" if key in seals else "REGISTERED_UNSETTLED",
+                    "seal_id": seals.get(key),
+                    "evidence_id": None,
+                },
+            ),
+        }
+        for key, value in registrations.items()
+    ]
+    result = {
+        "schema": "scorpion.evidence-room.v1",
+        "ledger_anchor": list(anchor),
+        "latest_ingestion": last.ingested if last else None,
+        "retained_anchor": list(retained_anchor) if retained_anchor else None,
+        "continuity": "MATCHED_RETAINED_NONEMPTY_ANCHOR"
+        if retained_anchor and retained_anchor[0] > 0
+        else "LOCAL_CHAIN_ONLY",
+        "timestamp_scope": "LOCAL_CLOCK_UNATTESTED",
+        "records_by_kind_and_provenance": [
+            {"kind": k, "provenance": p, "count": n} for (k, p), n in sorted(counts.items())
+        ],
+        "ingestion_days_utc": [{"day": d, "counts": dict(v)} for d, v in sorted(days.items())],
+        "source_inventory": [
+            {"source_hash": s, "counts": dict(v)} for s, v in sorted(source_receipts.items())
+        ],
+        "registered_campaigns": campaigns,
+        "retrospective_certificates": sum(
+            n for (k, _), n in counts.items() if k == "CAMPAIGN_CERTIFICATE"
+        ),
+        "historical_stock_symbol_days": len(stock_units),
+        "historical_stock_negative_symbol_days": sum(True in v for v in stock_units.values()),
+        "historical_stock_negative_disagreement_symbol_days": sum(
+            len(v) > 1 for v in stock_units.values()
+        ),
+        "external_broker_pnl_verified": False,
+        "exchange_completeness_verified": False,
+        "execution_authority": False,
+        "promotion_authority": False,
+    }
+    return {**result, "inventory_hash": digest(result)}
+
+
+def publish_inventory(
+    lake: Lake,
+    directory: Path,
+    *,
+    retained_anchor: tuple[int, str] | None = None,
+) -> dict[str, Any]:
+    """Atomically publish a complete immutable disclosure artifact, idempotent by hash."""
+    result = inventory(lake, retained_anchor=retained_anchor)
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    destination = directory / f"evidence-{result['inventory_hash']}.json"
+    contents = (canonical(result) + "\n").encode()
+    fd, temporary = tempfile.mkstemp(prefix=".evidence-", dir=directory)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(contents)
+            f.flush()
+            os.fsync(f.fileno())
+        try:
+            os.link(temporary, destination)
+        except FileExistsError:
+            if destination.read_bytes() != contents:
+                raise IntegrityError("immutable evidence room publication changed") from None
+        directory_fd = os.open(directory, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        os.unlink(temporary)
+    return {
+        "path": str(destination),
+        "inventory_hash": result["inventory_hash"],
+        "ledger_anchor": result["ledger_anchor"],
+        "campaigns": len(result["registered_campaigns"]),
+        "continuity": result["continuity"],
+        "execution_authority": False,
+    }

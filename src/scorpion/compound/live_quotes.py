@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import time
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -227,6 +228,14 @@ def consume_records(
         raise ValueError("invalid record budget")
     counts = {"quotes": 0, "rejected": 0, "duplicates": 0, "mapping": 0}
     recorder.audit("START")
+    last_pulse = time.monotonic() - 30
+
+    def pulse() -> None:
+        nonlocal last_pulse
+        if time.monotonic() - last_pulse >= 30:
+            recorder.audit("HEARTBEAT", count=counts["quotes"])
+            last_pulse = time.monotonic()
+
     try:
         for frame in records:
             if stop_file.exists():
@@ -239,6 +248,8 @@ def consume_records(
                 # Other messages can indicate uncertain coverage.
                 if int(frame.code) not in {0, 1}:
                     raise IntegrityError("provider system warning; coverage uncertain")
+                if int(frame.code) == 0:
+                    pulse()
                 continue
             if isinstance(frame, mapping_type):
                 recorder.map_symbol(int(frame.instrument_id), str(frame.stype_in_symbol))
@@ -247,6 +258,7 @@ def consume_records(
             if not isinstance(frame, quote_type):
                 raise IntegrityError("unexpected record type for pinned schema")
             result = recorder.record(frame)
+            pulse()
             counts[
                 {"QUOTE": "quotes", "REJECTED": "rejected", "DUPLICATE": "duplicates"}[result]
             ] += 1

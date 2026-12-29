@@ -8,6 +8,7 @@ statistical significance claim. Missing opportunities are retained in bounds.
 from __future__ import annotations
 
 import math
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime, timedelta
@@ -85,6 +86,7 @@ def audit_campaign(
     start: datetime,
     end: datetime,
     through: int | None = None,
+    settlement_cutoff: datetime | None = None,
 ) -> dict[str, Any]:
     """Recompute all scored outcomes from the immutable prefix and fixed interval.
 
@@ -101,6 +103,11 @@ def audit_campaign(
     anchor = (len(records), records[-1].digest if records else GENESIS)
     if not records or records[-1].ingested < end_s:
         raise IntegrityError("campaign interval has not closed in this ledger prefix")
+    if settlement_cutoff is not None:
+        cutoff = utc(settlement_cutoff)
+        if not end_s <= cutoff < records[-1].ingested:
+            raise IntegrityError("settlement cutoff must precede the sealed prefix")
+        records = tuple(r for r in records if r.ingested <= cutoff)
     signals: dict[str, Record] = {}
     rejected = 0
     cases: dict[str, Record] = {}
@@ -124,7 +131,13 @@ def audit_campaign(
         if b["source"] == "quote-session:" + policy.quote_source and b["kind"] == "INCIDENT":
             interruptions += start_s <= r.ingested < end_s
         if b["source"] == "supervised-campaign" and data.get("pipeline") == pipeline:
-            if data.get("policy_hash") != p_hash or data.get("code_hash") != policy.code_hash:
+            if (
+                data.get("policy_hash") != p_hash
+                or data.get("code_hash") != policy.code_hash
+                or b["provenance"] != "OBSERVED"
+                or data.get("execution_authority") is not False
+                or data.get("authority") != "RESEARCH_ONLY"
+            ):
                 raise IntegrityError("campaign output policy/code does not match audited policy")
             if b["kind"] == "CAMPAIGN_CASE":
                 key = data["signal_id"]
@@ -136,6 +149,22 @@ def audit_campaign(
                 if key in results:
                     raise IntegrityError("duplicate result for one case")
                 results[key] = r
+    indexed: dict[str, tuple[list[str], list[Record]]] = {}
+    for subject, rows in quote_index.items():
+        ordered = sorted(rows, key=lambda r: (r.body["occurred"], r.seq))
+        indexed[subject] = ([r.body["occurred"] for r in ordered], ordered)
+
+    def quote_range(subject: str, lo: str, hi: str, receipt: str, seq: int) -> list[Record]:
+        times, rows = indexed.get(subject, ([], []))
+        return sorted(
+            (
+                q
+                for q in rows[bisect_left(times, lo) : bisect_right(times, hi)]
+                if q.ingested <= receipt and q.seq < seq
+            ),
+            key=lambda q: q.seq,
+        )
+
     reasons: Counter[str] = Counter()
     by_day: dict[str, list[float]] = defaultdict(list)
     scored: list[float] = []
@@ -174,16 +203,13 @@ def audit_campaign(
         ):
             raise IntegrityError("invalid prospectively committed timestamps or policy")
         # Reconstruct exact pre-decision window without invoking supervisor code.
-        subject_quotes = quote_index[signal.body["subject"]]
-        opening = [
-            q
-            for q in subject_quotes
-            if utc(decision - timedelta(seconds=policy.lookback_seconds))
-            <= q.body["occurred"]
-            <= utc(decision)
-            and q.ingested <= utc(decision)
-            and q.seq < case.seq
-        ]
+        opening = quote_range(
+            signal.body["subject"],
+            utc(decision - timedelta(seconds=policy.lookback_seconds)),
+            utc(decision),
+            utc(decision),
+            case.seq,
+        )
         if (
             not 2 <= len(opening) <= policy.max_quotes
             or [q.event_id for q in opening] != c["quote_ids"]
@@ -224,13 +250,13 @@ def audit_campaign(
             continue
         if o["status"] != "SCORED" or _stamp(case) > enrollment or _stamp(case) >= horizon:
             raise IntegrityError("late case scored or unrecognized result")
-        endpoints = [
-            q
-            for q in subject_quotes
-            if utc(horizon) <= q.body["occurred"] <= utc(mark_end)
-            and q.ingested <= utc(deadline)
-            and q.seq < outcome.seq
-        ]
+        endpoints = quote_range(
+            signal.body["subject"],
+            utc(horizon),
+            utc(mark_end),
+            utc(deadline),
+            outcome.seq,
+        )
         if (
             not endpoints
             or len(endpoints) > policy.max_quotes
@@ -280,6 +306,10 @@ def audit_campaign(
     }
     return {
         "pipeline": pipeline,
+        "settlement_cutoff": utc(settlement_cutoff) if settlement_cutoff else None,
+        "window_selection": "REGISTERED_ONLY_IF_LINKED_TO_VERIFIED_REGISTRATION"
+        if settlement_cutoff
+        else "OPERATOR_SELECTED_RETROSPECTIVE_WINDOW",
         "interval": [start_s, end_s],
         "ledger_anchor": list(anchor),
         "policy_hash": p_hash,

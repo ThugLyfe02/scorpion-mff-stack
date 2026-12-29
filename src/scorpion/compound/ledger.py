@@ -54,6 +54,9 @@ KINDS = frozenset(
         "EXCHANGE_CHECKPOINT",
         "OBSERVATION_CHECKPOINT",
         "CAMPAIGN_CERTIFICATE",
+        "CAMPAIGN_REGISTRATION",
+        "CAMPAIGN_SEAL",
+        "CAMPAIGN_EVIDENCE",
     }
 )
 SCHEMA = """
@@ -330,14 +333,23 @@ class Lake:
         previous = GENESIS
         count = 0
         matched = anchor is None or anchor == (0, GENESIS)
-        for rec in self.records():
-            count += 1
-            if rec.seq != count:
-                raise IntegrityError("missing or reordered sequence")
-            rec.verify(previous)
-            previous = rec.digest
-            if anchor == (count, previous):
-                matched = True
+        last_stamp = ""
+        # Stream the verified immutable prefix under one read snapshot. Avoid
+        # allocating a second copy of the market event lake for anchor checks.
+        with self.connection() as db:
+            db.execute("BEGIN")
+            for row in db.execute("SELECT * FROM compound_events ORDER BY seq"):
+                rec = self._record(row)
+                count += 1
+                if rec.seq != count:
+                    raise IntegrityError("missing or reordered sequence")
+                if rec.ingested < last_stamp or rec.body["available"] > rec.ingested:
+                    raise IntegrityError("inconsistent evidence ingestion chronology")
+                rec.verify(previous)
+                previous, last_stamp = rec.digest, rec.ingested
+                if anchor == (count, previous):
+                    matched = True
+            db.commit()
         if not matched:
             raise IntegrityError("independent anchor absent from history")
         return count, previous

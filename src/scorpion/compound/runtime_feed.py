@@ -131,6 +131,7 @@ class RuntimeSignalFeed:
         mode: str,
         *,
         count: int,
+        caught_up: bool = False,
     ) -> dict[str, Any]:
         payload = {
             "policy_hash": self.policy_hash,
@@ -138,6 +139,8 @@ class RuntimeSignalFeed:
             "row_hash": _fingerprint(last) if last else "0" * 64,
             "mode": mode,
             "observed_rows": count,
+            "caught_up": caught_up,
+            "polled_at": stamp,
             "authority": "RESEARCH_ONLY",
             "execution_authority": False,
         }
@@ -256,7 +259,24 @@ class RuntimeSignalFeed:
                     observed += e.kind == "SIGNAL"
                     rejected += e.kind == "REJECTION"
                 if entries:
-                    self._checkpoint(db, entries[-1], stamp, "ADVANCE", count=len(entries))
+                    self._checkpoint(
+                        db,
+                        entries[-1],
+                        stamp,
+                        "ADVANCE",
+                        count=len(entries),
+                        caught_up=len(entries) < self.policy.batch,
+                    )
+                elif (
+                    not previous.get("polled_at")
+                    or datetime.fromisoformat(stamp) - datetime.fromisoformat(previous["polled_at"])
+                    >= timedelta(seconds=30)
+                    or previous.get("caught_up") is not True
+                ):
+                    # A successful idle read is evidence too. Persist at most one
+                    # per 30 seconds, including after draining a full page.
+                    last = source.execute(_ROW + " WHERE rowid=?", (rid,)).fetchone() if rid else None
+                    self._checkpoint(db, last, stamp, "HEARTBEAT", count=0, caught_up=True)
                 db.commit()
                 return {
                     "armed": False,
