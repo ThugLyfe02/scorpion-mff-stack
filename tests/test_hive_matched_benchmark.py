@@ -57,10 +57,22 @@ class MatchedBenchmarkTests(unittest.TestCase):
             source = Path(directory)
             package = source / "scorpion"
             package.mkdir()
+            (package / "__init__.py").write_text("", encoding="utf-8")
             (package / "hive_replay_matrix.py").write_text(
                 "def run_matrix(*args): return {'failed': 0}\n", encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "result differs"):
+                bench.sample(source)
+
+    def test_refuses_namespace_fallback(self) -> None:
+        with TemporaryDirectory() as directory:
+            source = Path(directory)
+            package = source / "scorpion"
+            package.mkdir()
+            (package / "hive_replay_matrix.py").write_text(
+                "def run_matrix(*args): return {'failed': 0}\n", encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "source package missing"):
                 bench.sample(source)
 
     def test_cross_over_and_report_digest(self) -> None:

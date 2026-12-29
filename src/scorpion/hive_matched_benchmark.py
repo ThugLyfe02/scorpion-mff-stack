@@ -22,9 +22,17 @@ MAX_REPORT_BYTES = 512 * 1024
 EXPECTED_MATRIX_SHA256 = "53c6c13248c37a07b79a5e7df44604593a17619e9d761c0dec8dcd528a2b4e1f"
 _CHILD = """
 import json, sys
-sys.path.insert(0, sys.argv[1])
-from scorpion.hive_replay_matrix import run_matrix
-print(json.dumps(run_matrix(64, 16), sort_keys=True, separators=(",", ":"), allow_nan=False))
+from pathlib import Path
+source = Path(sys.argv[1]).resolve(strict=True)
+sys.path.insert(0, str(source))
+import scorpion
+from scorpion import hive_replay_matrix
+if (Path(scorpion.__file__).resolve() != source / "scorpion" / "__init__.py"
+        or Path(hive_replay_matrix.__file__).resolve()
+        != source / "scorpion" / "hive_replay_matrix.py"):
+    raise RuntimeError("benchmark imported outside pinned source")
+print(json.dumps(hive_replay_matrix.run_matrix(64, 16), sort_keys=True,
+                 separators=(",", ":"), allow_nan=False))
 """
 
 
@@ -56,12 +64,20 @@ def check_checkout(root: Path, revision: str) -> Path:
 
 def sample(source: Path) -> int:
     """Measure external process wall time, including imports and serialization."""
+    source = source.resolve(strict=True)
+    package = source / "scorpion"
+    # A namespace directory can lose to an installed regular package even
+    # when sys.path lists the intended source first. Reject that fallback.
+    if any(not (package / name).is_file() or (package / name).is_symlink()
+           for name in ("__init__.py", "hive_replay_matrix.py")) or package.is_symlink():
+        raise ValueError("matrix source package missing or aliased")
     with TemporaryDirectory() as directory:
         path = Path(directory) / "matrix.json"
         with path.open("wb") as out:
             start = time.perf_counter_ns()
             subprocess.run(
-                [sys.executable, "-I", "-B", "-c", _CHILD, str(source)],
+                [sys.executable, "-I", "-B", "-X", f"pycache_prefix={directory}/cache",
+                 "-c", _CHILD, str(source)],
                 cwd=directory, env={"PATH": os.defpath, "LANG": "C.UTF-8"},
                 stdout=out, stderr=subprocess.DEVNULL, check=True, timeout=5,
             )
