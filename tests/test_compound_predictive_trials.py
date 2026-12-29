@@ -1,0 +1,223 @@
+"""Prospective model, missingness, deadline and joint execution tests (synthetic)."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from test_compound_registered_evidence import P, event, pulses, quote, reg
+
+from scorpion.compound import predictive_model as model
+from scorpion.compound import predictive_trials as trials
+from scorpion.compound.evidence_room import inventory
+from scorpion.compound.ledger import IntegrityError, Lake
+from scorpion.compound.registered import settle
+from scorpion.compound.supervisor import Supervisor
+
+T = datetime(2026, 10, 1, 14, tzinfo=UTC)
+
+
+def synthetic(days=7, count=30):
+    rows = []
+    for day in range(days):
+        for i in range(count):
+            side = 1 if i % 2 else -1
+            rows.append(
+                model.Row(
+                    f"{day}-{i}",
+                    None,
+                    f"{day:02}",
+                    0.98,
+                    (1.0, 1.0, float(side), 0.01, float(side), 0.2),
+                    side == 1,
+                    side,
+                    5.0 if side == 1 else -5.0,
+                    None,
+                )
+            )
+    return rows
+
+
+def test_real_recipe_learns_context_not_momentum_or_fake_win_rate():
+    rows = synthetic()
+    result = trials._discovery(rows, True)
+    assert result["discovery_admitted"]
+    assert result["model"]["name"] == "CONTEXT_CALIBRATION"
+    assert result["training_matched"] == 120
+    assert len(result["validation_sessions"]) == 3
+    pred = {r.signal_id: model.predict(result["model"], r.features) for r in rows}
+    report = model.evaluate(rows, pred)
+    assert report["brier"] < 0.1 and report["raw_brier"] > 0.4
+    assert report["matched_direction"] == len(rows)
+    assert report["execution_lower_bps"] == 0.0  # following all doesn't beat itself
+    assert report["issued_direction_accuracy"] == 1.0
+    assert trials._discovery(rows, False)["model"] is None
+
+
+def test_missing_forecasts_labels_and_execution_are_bounded():
+    rows = [
+        model.Row("a", None, "1", 0.9, None, True, 1, 20.0, None),
+        model.Row("b", None, "1", 0.9, None, False, 1, -20.0, None),
+        model.Row("c", None, "2", 0.9, None, None, 1, None, None),
+        model.Row("d", None, "2", 0.9, None, False, 1, -10.0, None),
+    ]
+    # Abstain on b and c; d has no forecast, so cannot count as intentional abstention.
+    report = model.evaluate(rows, {"a": 0.9, "b": 0.5, "c": 0.5})
+    assert report["matched_direction"] == 2
+    assert report["forecast_count"] == 3
+    assert report["matched_execution"] == 2
+    assert report["execution_lower_bps"] == pytest.approx(-20.0)
+    assert report["execution_upper_bps"] == pytest.approx(30.0)
+    assert report["issued"] == 1
+    assert not all(trials._gates(report, pairs=2, days=2).values())
+
+
+def register(lake, start, days, count):
+    windows = [
+        (start + timedelta(days=i), start + timedelta(days=i, seconds=count * 20 + 5))
+        for i in range(days)
+    ]
+    rid = reg(
+        lake,
+        start=windows[0][0],
+        end=windows[-1][1],
+        windows=windows,
+        now=start - timedelta(minutes=1),
+    )
+    return rid, windows, windows[-1][1] + timedelta(seconds=20)
+
+
+def replay(lake, windows, count, tag, *, predict=False, miss_first=False, reverse=False):
+    worker = Supervisor(lake, "p", P, tag)
+    for day, (start, end) in enumerate(windows):
+        for i in range(count):
+            key = f"{tag}-{day}-{i}"
+            t = start + timedelta(seconds=20 * i)
+            pulses(lake, t, key + "-pulse")
+            quote(lake, t, key + "-low", 99.0, 99.02)
+            s = t + timedelta(seconds=1)
+            quote(lake, s, key + "-open", 100.0, 100.02)
+            side = 1 if i % 2 else -1
+            event(
+                lake,
+                "SIGNAL",
+                "runtime",
+                key,
+                s,
+                {"hypothetical_side": side, "hypothetical_size": 1, "tick_size": 0.01},
+            )
+            worker.step(now=s)
+            late = miss_first and day == 0 and i == 0
+            if predict and not late:
+                result = trials.emit_pending(lake, now=s + timedelta(milliseconds=100), limit=64)
+                assert result["receipts"] == 1
+                assert trials.emit_pending(lake, now=s + timedelta(milliseconds=200))["receipts"] == 0
+            quote(lake, s + timedelta(seconds=5), key + "-execution", 100.0, 100.02)
+            if predict and late:
+                result = trials.emit_pending(lake, now=s + timedelta(seconds=6), limit=64)
+                assert result["receipts"] == 0
+            close = 101.0 if (side == 1) != reverse else 99.0
+            quote(lake, s + timedelta(seconds=10), key + "-end", close, close + 0.02)
+            worker.step(now=s + timedelta(seconds=15))
+        pulses(lake, end - timedelta(seconds=1), f"{tag}-{day}-close")
+
+
+def test_actual_ledger_prospective_receipts_and_late_miss(tmp_path, monkeypatch):
+    monkeypatch.setattr(trials, "TRAIN_PAIRS", 12)
+    monkeypatch.setattr(trials, "TRAIN_DAYS", 3)
+    monkeypatch.setattr(trials, "VALIDATION_PAIRS", 8)
+    monkeypatch.setattr(trials, "VALIDATION_DAYS", 2)
+    monkeypatch.setattr(trials, "TEST_PAIRS", 7)
+    monkeypatch.setattr(trials, "TEST_DAYS", 2)
+    lake = Lake(tmp_path / "lake")
+    rid, windows, close = register(lake, T, 6, 4)
+    replay(lake, windows, 4, "train")
+    settle(lake, rid, now=close)
+    holdout, windows, close = register(lake, T + timedelta(days=6), 2, 4)
+    plan = trials.freeze(lake, holdout, now=windows[0][0] - timedelta(seconds=30))
+    assert plan["status"] == "FROZEN"
+    assert plan["discovery"]["model"]["name"] == "CONTEXT_CALIBRATION"
+    replay(lake, windows, 4, "test", predict=True, miss_first=True, reverse=True)
+    settle(lake, holdout, now=close)
+    score = trials.score(lake, holdout, now=close + timedelta(seconds=1))
+    assert score["status"] == "REPLICATION_NOT_MET"
+    assert score["metrics"]["opportunities"] == 8
+    assert score["metrics"]["forecast_count"] == 7
+    assert score["metrics"]["matched_direction"] == 7
+    assert not score["direction_gates"]["coverage"]
+    assert score["execution_authority"] is False
+    assert score == trials.score(lake, holdout, now=close + timedelta(seconds=2))
+    assert inventory(lake)["prospective_predictive_trials"]["records"]["receipt"] == 7
+    monkeypatch.setattr(model, "FOLLOW_THRESHOLD", 0.8)
+    with pytest.raises(IntegrityError, match="recipe"):
+        trials.score(lake, holdout)
+
+
+def test_no_compatible_prior_and_empty_worker(tmp_path):
+    lake = Lake(tmp_path / "lake")
+    assert trials.emit_pending(lake)["processed"] == 0
+    holdout, windows, _ = register(lake, T, 1, 4)
+    assert (
+        trials.freeze(lake, holdout, now=windows[0][0] - timedelta(seconds=30))["status"]
+        == "AWAITING_COMPATIBLE_TRAINING"
+    )
+    with pytest.raises(IntegrityError, match="before holdout"):
+        trials.freeze(lake, holdout, now=windows[0][0])
+
+
+def test_production_threshold_joint_direction_and_execution_replication(tmp_path):
+    """Positive control: synthetic spread carries real predictive information by construction."""
+    lake = Lake(tmp_path / "lake")
+    train, windows, end = register(lake, T, 7, 20)
+
+    def reconstruct(windows, n, tag, predict=False):
+        worker = Supervisor(lake, "p", P, tag)
+        receipts = 0
+        for day, (start, close) in enumerate(windows):
+            for i in range(n):
+                narrow = i % 2 == 0
+                key = f"{tag}-{day}-{i}"
+                t = start + timedelta(seconds=i * 20)
+                pulses(lake, t, key + "-pulse")
+                first = 99.8 if narrow else 90.0
+                quote(lake, t, key + "-first", first, first + 0.02)
+                signal_time = t + timedelta(seconds=1)
+                bid, ask = (99.99, 100.01) if narrow else (99.0, 101.0)
+                quote(lake, signal_time, key + "-open", bid, ask)
+                event(
+                    lake,
+                    "SIGNAL",
+                    "runtime",
+                    key,
+                    signal_time,
+                    {"hypothetical_side": 1, "hypothetical_size": 1, "tick_size": 0.01},
+                )
+                worker.step(now=signal_time)
+                if predict:
+                    while True:
+                        batch = trials.emit_pending(
+                            lake, now=signal_time + timedelta(milliseconds=100), limit=128
+                        )
+                        receipts += batch["receipts"]
+                        if batch["processed"] < 128:
+                            break
+                quote(lake, signal_time + timedelta(seconds=5), key + "-entry", bid, ask)
+                final = 101.0 if narrow else 99.0
+                quote(lake, signal_time + timedelta(seconds=10), key + "-mark", final, final + 0.02)
+                worker.step(now=signal_time + timedelta(seconds=15))
+            pulses(lake, close - timedelta(seconds=1), f"{tag}-{day}-close")
+        return receipts
+
+    reconstruct(windows, 20, "train")
+    assert settle(lake, train, now=end)["scored"] == 140
+    holdout, windows, end = register(lake, T + timedelta(days=7), 5, 12)
+    plan = trials.freeze(lake, holdout, now=windows[0][0] - timedelta(seconds=30))
+    assert plan["discovery"]["model"]["name"] == "CONTEXT_CALIBRATION"
+    assert reconstruct(windows, 12, "holdout", predict=True) == 60
+    settle(lake, holdout, now=end)
+    result = trials.score(lake, holdout, now=end + timedelta(seconds=1))
+    assert result["status"] == "JOINT_DESCRIPTIVE_REPLICATION_MET"
+    assert result["metrics"]["brier"] < 0.1
+    assert result["metrics"]["raw_brier"] > 0.4
+    assert result["metrics"]["issued"] == 30
+    assert result["metrics"]["execution_lower_bps"] == 25
+    assert result["metrics"]["issued_direction_accuracy"] == 1
+    assert not result["execution_authority"] and not result["promotion_authority"]

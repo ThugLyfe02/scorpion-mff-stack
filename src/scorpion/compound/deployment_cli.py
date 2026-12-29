@@ -19,6 +19,8 @@ from .evidence_room import publish_inventory
 from .execution_trials import run_due as run_execution_trials
 from .ledger import Lake, digest
 from .live_quotes import QuoteFeedPolicy, run_databento
+from .predictive_trials import emit_pending
+from .predictive_trials import run_due as run_predictive_trials
 from .registered import register, settle, settle_due
 from .runtime_feed import RuntimeFeedPolicy, RuntimeSignalFeed
 from .spool import consume_pending
@@ -126,6 +128,15 @@ def main() -> int:
     trials = sub.add_parser("execution-trials")
     trials.add_argument("--lake", type=Path, required=True)
     trials.add_argument("--limit", type=int, default=10)
+    predictions = sub.add_parser("predictive-trials")
+    predictions.add_argument("--lake", type=Path, required=True)
+    predictions.add_argument("--limit", type=int, default=10)
+    worker = sub.add_parser("prediction-worker")
+    worker.add_argument("--lake", type=Path, required=True)
+    worker.add_argument("--stop-file", type=Path, required=True)
+    worker.add_argument("--iterations", type=int, default=1)
+    worker.add_argument("--interval", type=float, default=0.1)
+    worker.add_argument("--limit", type=int, default=32)
     for name in ("backup", "verify-backup", "evidence-room"):
         cmd = sub.add_parser(name)
         cmd.add_argument("--destination", type=Path, required=True)
@@ -175,6 +186,22 @@ def main() -> int:
         result = settle_due(Lake(args.lake), limit=args.limit)
     elif args.command == "execution-trials":
         result = run_execution_trials(Lake(args.lake), limit=args.limit)
+    elif args.command == "predictive-trials":
+        result = run_predictive_trials(Lake(args.lake), limit=args.limit)
+    elif args.command == "prediction-worker":
+        if args.iterations < 0 or not 0.05 <= args.interval <= 10:
+            parser.error("invalid shadow prediction worker bounds")
+        lake = Lake(args.lake)
+        lake.verify()
+        count = 0
+        while (args.iterations == 0 or count < args.iterations) and not args.stop_file.exists():
+            pulse = emit_pending(lake, limit=args.limit)
+            if pulse["processed"]:
+                print(json.dumps(pulse), flush=True)
+            count += 1
+            if not pulse["processed"] or pulse["processed"] < args.limit:
+                time.sleep(args.interval)
+        return 0
     elif args.command == "verify-backup":
         result = verify_bundle(args.destination, retained_anchor=_anchor(args))
     elif args.command == "health":
