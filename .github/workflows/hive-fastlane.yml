@@ -40,7 +40,8 @@ jobs:
             test_hive_release_review \
             test_hive_research_review \
             test_hive_path_risk \
-            test_hive_fastlane_bundle 2>&1 | tee hive-fastlane-tests.log
+            test_hive_fastlane_bundle \
+            test_hive_matched_benchmark 2>&1 | tee hive-fastlane-tests.log
       - name: Generate deterministic synthetic evidence
         if: always()
         run: python -m scorpion.hive_qualification > hive-fastlane-report.json
@@ -64,6 +65,18 @@ jobs:
           REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python -m scorpion.hive_fastlane_bundle --directory . --revision "$REVIEW_REVISION" > hive-bundle.json
+      - name: Checkout immutable matched-workload baseline
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: b6024e392ff059deae08142b39132aa15144ad5b
+          path: .hive-baseline
+          persist-credentials: false
+      - name: Run same-runner paired revision benchmark
+        env:
+          REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python -m scorpion.hive_matched_benchmark --baseline .hive-baseline \
+            --candidate . --revision "$REVIEW_REVISION" > hive-matched-benchmark.json
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -77,5 +90,6 @@ jobs:
             hive-research-review.json
             hive-path-risk.json
             hive-bundle.json
+            hive-matched-benchmark.json
           if-no-files-found: warn
           retention-days: 30
