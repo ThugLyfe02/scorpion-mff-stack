@@ -681,20 +681,154 @@ def run_due(lake: Lake, *, now: datetime | None = None, limit: int = 10) -> dict
 
 
 def inventory(records: list[Record]) -> dict[str, Any]:
+    """Disclosure-safe lifecycle and economic evidence from one verified room prefix.
+
+    This layer checks durable linkage and count conservation. Full model/label
+    reproduction remains the settlement verifier's responsibility.
+    """
     counts: Counter[str] = Counter()
     statuses: Counter[str] = Counter()
+    plans: dict[str, Record] = {}
+    forecasts: dict[str, Record] = {}
+    receipts: dict[str, Record] = {}
+    scores: dict[str, Record] = {}
+    forecast_counts: Counter[str] = Counter()
+    receipt_counts: Counter[str] = Counter()
     for r in records:
-        if r.body["source"] != SOURCE:
+        b = r.body
+        if b["source"] != SOURCE:
             continue
-        key = r.body["source_id"].split(":")[0]
-        if r.body["payload"]["execution_authority"] is not False:
-            raise IntegrityError("predictive research crossed capital boundary")
-        counts[key] += 1
-        if key == "score":
-            statuses[r.body["payload"]["status"]] += 1
+        action, identity = b["source_id"].split(":", 1)
+        p = b["payload"]
+        if (
+            b["kind"] != "RESEARCH"
+            or b["provenance"] != "OBSERVED"
+            or p["execution_authority"] is not False
+            or (action != "cursor" and p["promotion_authority"] is not False)
+        ):
+            raise IntegrityError("predictive research crossed authority boundary")
+        counts[action] += 1
+        if action == "plan":
+            if (
+                identity != p["holdout"]
+                or b["subject"] != identity
+                or identity in plans
+                or r.ingested >= p["interval"][0]
+                or p["status"] not in ("FROZEN", "NO_CALIBRATED_CHALLENGER")
+                or (p["status"] == "FROZEN") != (p["discovery"]["model"] is not None)
+            ):
+                raise IntegrityError("invalid prospective prediction plan in inventory")
+            plans[identity] = r
+        elif action == "forecast":
+            plan = plans.get(p["holdout"])
+            probability = p["probability_up"]
+            if (
+                plan is None
+                or plan.event_id != p["plan_id"]
+                or plan.seq >= r.seq
+                or plan.body["payload"]["status"] != "FROZEN"
+                or identity != p["case_id"]
+                or b["subject"] != p["signal_id"]
+                or r.ingested >= p["deadline"]
+                or r.event_id in forecasts
+                or p["actual_order"] is not False
+                or type(probability) not in (int, float)
+                or not 0 <= probability <= 1
+                or p["model_hash"] != digest(plan.body["payload"]["discovery"]["model"])
+            ):
+                raise IntegrityError("unlinked or invalid forecast in inventory")
+            forecasts[r.event_id] = r
+            forecast_counts[p["holdout"]] += 1
+        elif action == "receipt":
+            forecast = forecasts.get(identity)
+            if (
+                forecast is None
+                or identity in receipts
+                or p["forecast_id"] != identity
+                or p["forecast_digest"] != forecast.digest
+                or forecast.seq >= r.seq
+                or b["subject"] != forecast.body["subject"]
+                or r.ingested >= forecast.body["payload"]["deadline"]
+                or p["actual_order"] is not False
+            ):
+                raise IntegrityError("unlinked or invalid forecast receipt in inventory")
+            receipts[identity] = r
+            receipt_counts[forecast.body["payload"]["holdout"]] += 1
+        elif action == "score":
+            plan = plans.get(identity)
+            if (
+                plan is None
+                or identity in scores
+                or p["holdout"] != identity
+                or b["subject"] != identity
+                or p["plan_id"] != plan.event_id
+                or plan.seq >= r.seq
+                or p["metrics"]["forecast_count"] != receipt_counts[identity]
+                or p["actual_fill_claim"] is not False
+                or p["statistical_significance_claim"] is not False
+            ):
+                raise IntegrityError("unlinked prediction result or receipt denominator mismatch")
+            scores[identity] = r
+            statuses[p["status"]] += 1
+        elif action == "cursor":
+            if b["subject"] != "case-reader" or identity != f"{p['through']:020d}":
+                raise IntegrityError("prediction reader watermark mismatch")
+        else:
+            raise IntegrityError("unknown predictive research event")
+    results = []
+    for rid, plan in plans.items():
+        p = plan.body["payload"]
+        fitted = p["discovery"]["model"]
+        row = {
+            "registration_id": rid,
+            "plan_id": plan.event_id,
+            "training_evidence_id": p["training_evidence"],
+            "interval": p["interval"],
+            "discovery_status": p["status"],
+            "model_family": fitted["name"] if fitted else None,
+            "forecasts_written": forecast_counts[rid],
+            "durability_receipts": receipt_counts[rid],
+            "outcome_status": "AWAITING_SETTLEMENT",
+        }
+        if scored := scores.get(rid):
+            s = scored.body["payload"]
+            if s["metrics"]["forecast_count"] != receipt_counts[rid]:
+                raise IntegrityError("prediction receipts changed after settlement")
+            metrics = s["metrics"]
+            row.update(
+                {
+                    "result_id": scored.event_id,
+                    "holdout_evidence_id": s["holdout_evidence"],
+                    "outcome_status": s["status"],
+                    **{
+                        k: metrics[k]
+                        for k in (
+                            "opportunities",
+                            "matched_direction",
+                            "matched_execution",
+                            "direction_coverage",
+                            "execution_coverage",
+                            "brier",
+                            "raw_brier",
+                            "raw_lower",
+                            "neutral_lower",
+                            "issued_fraction",
+                            "issued_direction_accuracy",
+                            "execution_lower_bps",
+                            "policy_value_lower_bps",
+                        )
+                    },
+                    "direction_gates": s["direction_gates"],
+                    "execution_gates": s["execution_gates"],
+                }
+            )
+        results.append(row)
     return {
         "records": dict(counts),
         "result_statuses": dict(statuses),
+        "trials": results,
+        "actual_fill_claim": False,
+        "statistical_significance_claim": False,
         "execution_authority": False,
         "promotion_authority": False,
     }

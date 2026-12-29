@@ -58,7 +58,10 @@ also require sufficient grid coverage/session support, positive bounded
 policy value, positive relative improvement, robustness to leaving one
 session out, and nontrivial issuance. All completed results are retained,
 including direction-only or failed replication, and reported in evidence
-room counts. Local receipts are not externally trusted timestamps; the
+room summaries with plan/evidence IDs, model family, forecast/receipt counts,
+Brier comparators, directional issuance, capped execution bounds and gates.
+The room checks plan/forecast/receipt/result linkage and receipt-count
+conservation; it discloses no raw signals or model coefficients. Local receipts are not externally trusted timestamps; the
 separate witness/host setup is still required. No actual fill, causal
 latency claim, P&L or live strategy authorization.
 

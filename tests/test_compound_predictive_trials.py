@@ -145,7 +145,11 @@ def test_actual_ledger_prospective_receipts_and_late_miss(tmp_path, monkeypatch)
     assert not score["direction_gates"]["coverage"]
     assert score["execution_authority"] is False
     assert score == trials.score(lake, holdout, now=close + timedelta(seconds=2))
-    assert inventory(lake)["prospective_predictive_trials"]["records"]["receipt"] == 7
+    view = inventory(lake)["prospective_predictive_trials"]
+    assert view["records"]["receipt"] == 7
+    assert view["trials"][0]["durability_receipts"] == 7
+    assert view["trials"][0]["outcome_status"] == "REPLICATION_NOT_MET"
+    assert view["trials"][0]["direction_coverage"] == 7 / 8
     monkeypatch.setattr(model, "FOLLOW_THRESHOLD", 0.8)
     with pytest.raises(IntegrityError, match="recipe"):
         trials.score(lake, holdout)
