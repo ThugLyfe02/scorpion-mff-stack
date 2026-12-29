@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ThugLyfe02/rsi
-          ref: f17c79bc1ed23ea5106f9f66be224e8362cd073b
+          ref: 822260ee4dae09a2b7743841d15a823b119bb40e
           path: lab
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -33,7 +33,11 @@ jobs:
       - run: python -m pip install -r lab/requirements.txt
       - name: Verify private replay, transfer and one-use custody on synthetic journals
         working-directory: lab
-        run: python -m unittest test_arena -v
+        run: |
+          test "$(git rev-parse HEAD)" = "822260ee4dae09a2b7743841d15a823b119bb40e"
+          cargo test --manifest-path engine/Cargo.toml --locked --offline
+          cargo build --manifest-path engine/Cargo.toml --release --locked --offline
+          python -m unittest test_arena test_depth test_campaign test_research -v
       - name: Compare incremental and full manifests
         run: |
           mkdir evidence
@@ -46,6 +50,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python lab/scorpion_trend.py
+      - name: Validate local bridge, receipt accounting and signed replication
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$GITHUB_WORKSPACE/source:$GITHUB_WORKSPACE/lab"
+          bash -n source/shadow05/stage.sh
+          python -m shadow05.review 822260ee4dae09a2b7743841d15a823b119bb40e evidence/identity.json
+          python -m unittest shadow05.checks -v
+          test -f evidence/tree.json
+          python -m shadow05.cli ci evidence
       - uses: actions/upload-artifact@v4
         if: always()
         with:

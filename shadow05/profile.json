@@ -1,0 +1,15 @@
+{
+  "system": "mff",
+  "rsi": "822260ee4dae09a2b7743841d15a823b119bb40e",
+  "files": {
+    "adapters.py": "da0d4238de30909e1cbd11d66811cd024cfd505a2a7437b04cfb1a2997b43e76",
+    "checks.py": "bc0c5833753858850abfa7d51079c6cdeffbb4ecf28cad89d1c9f84fc9590f99",
+    "cli.py": "8ec104f7df1790e7b22527c17172d1848fb00d8efede7227d856a80460bffa0f",
+    "collect.py": "90b1761344250ec24b84eb0512677c599cbdecbc55f4c2c7f5b6184aaf170b80",
+    "journal.py": "db789fe4977d275e8eedcac3b755da6a5b0f81fafd9b0ce2e818819b449624b5",
+    "metrics.py": "adde4eccb862c766bd5940e0960f429495563b6632545af1500377576304338a",
+    "review.py": "3cded3a97f5da5c176dbbb34b6aff3f45881037cae8de201617e35bcc8d79fd3",
+    "scorpion-evidence.service": "919c6b49eb5fd79da32768f25e83d56e90082b2ef25bf1c272a2b5b521a4a2dd",
+    "stage.sh": "9c5c82f98d6ec708119a8d3f71ca07c598843fa89633bff23f6336a120f78f72"
+  }
+}

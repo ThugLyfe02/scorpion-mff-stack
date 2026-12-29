@@ -1,0 +1,40 @@
+[Unit]
+Description=Private Scorpion read-only evidence recorder
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+ConditionPathExists=/etc/scorpion-evidence/config.json
+
+[Service]
+Type=notify
+User=scorpion-evidence
+Group=scorpion-evidence
+StateDirectory=scorpion-evidence
+StateDirectoryMode=0700
+WorkingDirectory=/opt/scorpion-evidence/current
+Environment=PYTHONPATH=/opt/scorpion-evidence/current/lab
+Environment=PYTHONDONTWRITEBYTECODE=1
+LoadCredential=APCA_API_KEY_ID:/etc/scorpion-evidence/APCA_API_KEY_ID
+LoadCredential=APCA_API_SECRET_KEY:/etc/scorpion-evidence/APCA_API_SECRET_KEY
+UMask=0077
+ExecStart=/usr/bin/python3 -s -m shadow05.cli run /etc/scorpion-evidence/config.json
+Restart=always
+RestartSec=20s
+WatchdogSec=240s
+TimeoutStopSec=100s
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+TasksMax=12
+MemoryMax=768M
+
+[Install]
+WantedBy=multi-user.target
