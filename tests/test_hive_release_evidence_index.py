@@ -51,6 +51,7 @@ class EvidenceIndexTests(unittest.TestCase):
         cls.reports[index.LIFECYCLE] = index.lifecycle.run()
         cls.reports[index.CROSS_ORDER] = index.cross_order.run()
         cls.reports[index.WITNESS] = index.witness.synthetic_rehearsal()
+        cls.reports[index.PORTFOLIO] = index.portfolio.synthetic_review()
 
     def setUp(self) -> None:
         self.folder = TemporaryDirectory()
@@ -73,7 +74,7 @@ class EvidenceIndexTests(unittest.TestCase):
 
     def test_complete_roster_with_real_replay(self) -> None:
         result = index.build(self.directory, REV)
-        self.assertEqual(result["report_count"], 12)
+        self.assertEqual(result["report_count"], 13)
         self.assertEqual(result["single_order_cases"], 39216)
         self.assertEqual(result["cross_order_cases"], 31864)
         self.assertEqual(result["private_regression_archive"], {"status": "NOT_SUPPLIED"})
@@ -84,7 +85,7 @@ class EvidenceIndexTests(unittest.TestCase):
     def test_every_extra_report_required(self) -> None:
         with self.stable_replays():
             for name in (index.BUNDLE, index.MATCHED, index.BENCHMARK, index.LIFECYCLE,
-                         index.CROSS_ORDER, index.RELIABILITY, index.WITNESS):
+                         index.CROSS_ORDER, index.RELIABILITY, index.WITNESS, index.PORTFOLIO):
                 path = self.directory / name
                 path.unlink()
                 with self.subTest(name=name), self.assertRaises(OSError):
