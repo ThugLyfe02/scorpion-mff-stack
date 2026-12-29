@@ -19,7 +19,9 @@ from . import institutional_model_audit as audit
 from . import institutional_portfolio_stress as stress
 from . import institutional_regime_qualification as regime
 from . import institutional_research_allocation as allocation
+from . import institutional_research_frontier as frontier
 from . import institutional_research_portfolio as portfolio
+from . import institutional_solvency_twin as solvency
 from . import institutional_transfer_passport as passport
 from .execution_meta_labels import _fields
 from .institutional_asset_catalog import (
@@ -47,6 +49,17 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
         raise ValueError("memory manifest scope")
     schema = manifest.get("schema")
     base = {"schema", "authority"}
+    if schema in (frontier.CAPACITY_INPUT, frontier.GENEALOGY_INPUT, solvency.INPUT):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if as_of_ns < registry.last_clock:
+            raise ValueError("institutional research clock regression")
+        if schema == solvency.INPUT:
+            return solvency.assess(manifest, head=expected, as_of_ns=as_of_ns), expected
+        if schema == frontier.CAPACITY_INPUT:
+            return frontier.capacity(registry, manifest, head=expected, as_of_ns=as_of_ns), expected
+        return frontier.genealogy(registry, manifest, head=expected, as_of_ns=as_of_ns), expected
     if schema in (passport.POLICY, passport.PREVIEW, passport.FINALIZE, passport.EXPORT):
         with closing(_connect(path)) as db, db:
             db.execute("BEGIN")
