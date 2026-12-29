@@ -13,6 +13,12 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
+from .broker_truth import SOURCE as BROKER_TRUTH_SOURCE
+from .broker_truth import inventory as broker_truth_inventory
+from .calibration_observatory import SOURCE as CALIBRATION_SOURCE
+from .calibration_observatory import inventory as calibration_inventory
+from .capacity_observatory import SOURCE as CAPACITY_SOURCE
+from .capacity_observatory import inventory as capacity_inventory
 from .capital_preservation import SOURCE as PRESERVATION_SOURCE
 from .capital_preservation import inventory as preservation_inventory
 from .decision_attribution import SOURCE as ATTRIBUTION_SOURCE
@@ -32,6 +38,8 @@ from .predictive_health import inventory as health_inventory
 from .predictive_trials import SOURCE as PREDICTION_SOURCE
 from .predictive_trials import inventory as prediction_inventory
 from .registered import SOURCE
+from .research_frontier import SOURCE as FRONTIER_SOURCE
+from .research_frontier import inventory as frontier_inventory
 from .stock_review_projection import KINDS as PROJECTION_KINDS
 from .stock_review_projection import projections
 
@@ -57,6 +65,10 @@ def inventory(
     trial_records: list[Record] = []
     genome_records: list[Record] = []
     truth_records: list[Record] = []
+    capacity_records: list[Record] = []
+    frontier_records: list[Record] = []
+    calibration_records: list[Record] = []
+    broker_truth_records: list[Record] = []
     prediction_records: list[Record] = []
     health_records: list[Record] = []
     attribution_records: list[Record] = []
@@ -85,6 +97,14 @@ def inventory(
                 forward_records.append(r)
             if kind in PROJECTION_KINDS:
                 projection_records.append(r)
+            if b["source"] == CAPACITY_SOURCE:
+                capacity_records.append(r)
+            if b["source"] == FRONTIER_SOURCE:
+                frontier_records.append(r)
+            if b["source"] == CALIBRATION_SOURCE:
+                calibration_records.append(r)
+            if b["source"] == BROKER_TRUTH_SOURCE:
+                broker_truth_records.append(r)
             if b["source"] == PREDICTION_SOURCE:
                 prediction_records.append(r)
             if b["source"] == PRESERVATION_SOURCE:
@@ -201,6 +221,12 @@ def inventory(
         "prospective_execution_trials": trial_inventory(tuple(trial_records)),
         "liquidity_execution_genome": genome_inventory(genome_records),
         "independent_execution_truth": truth_inventory(truth_records, reports),
+        "displayed_capacity": capacity_inventory(capacity_records, truth_records),
+        "failure_research_frontier": frontier_inventory(
+            [*truth_records, *calibration_records, *broker_truth_records, *frontier_records]
+        ),
+        "paper_broker_truth": broker_truth_inventory(broker_truth_records),
+        "calibration_observatory": calibration_inventory(calibration_records, prediction_records),
         "prospective_predictive_trials": prediction_inventory(prediction_records),
         "predictive_health": health_inventory(prediction_records, health_records),
         "decision_attribution": attribution_inventory(prediction_records, attribution_records),

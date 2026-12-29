@@ -12,6 +12,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .broker_truth import admit as admit_broker_truth
+from .broker_truth import read_statement
+from .calibration_observatory import run_due as run_calibration
+from .capacity_observatory import run_due as run_capacity
 from .capital_preservation import run_due as run_capital_preservation
 from .capture_exchange import consume_captures
 from .certification import CampaignRequirements, certify_campaign
@@ -28,10 +32,14 @@ from .predictive_health import run_due as run_predictive_health
 from .predictive_trials import emit_pending
 from .predictive_trials import run_due as run_predictive_trials
 from .registered import register, settle, settle_due
+from .research_frontier import budget_plan
+from .research_frontier import inventory as research_inventory
+from .research_frontier import run_due as run_frontier
 from .runtime_feed import RuntimeFeedPolicy, RuntimeSignalFeed
 from .spool import consume_pending
 from .supervisor import ResearchPolicy
 from .wire import key_from_env
+from .witness import read_public
 
 
 def code_fingerprint() -> str:
@@ -140,6 +148,23 @@ def main() -> int:
     truth = sub.add_parser("execution-truth")
     truth.add_argument("--lake", type=Path, required=True)
     truth.add_argument("--limit", type=int, default=10)
+    calibration = sub.add_parser("calibration-observatory")
+    calibration.add_argument("--lake", type=Path, required=True)
+    calibration.add_argument("--limit", type=int, default=10)
+    broker_truth = sub.add_parser("broker-truth")
+    broker_truth.add_argument("--lake", type=Path, required=True)
+    broker_truth.add_argument("--account-hash", required=True)
+    for name in ("journal-statement", "broker-statement", "journal-public", "broker-public"):
+        broker_truth.add_argument("--" + name, type=Path, required=True)
+    for name in ("capacity-observatory", "research-frontier"):
+        command = sub.add_parser(name)
+        command.add_argument("--lake", type=Path, required=True)
+        command.add_argument("--limit", type=int, default=10)
+    budget = sub.add_parser("research-budget")
+    budget.add_argument("--lake", type=Path, required=True)
+    budget.add_argument("--cost-estimates", type=Path, required=True)
+    budget.add_argument("--budget-cents", type=int, required=True)
+    budget.add_argument("--family-cap-cents", type=int, required=True)
     predictions = sub.add_parser("predictive-trials")
     predictions.add_argument("--lake", type=Path, required=True)
     predictions.add_argument("--limit", type=int, default=10)
@@ -212,6 +237,31 @@ def main() -> int:
         result = run_execution_genome(Lake(args.lake), limit=args.limit)
     elif args.command == "execution-truth":
         result = run_execution_truth(Lake(args.lake), limit=args.limit)
+    elif args.command == "calibration-observatory":
+        result = run_calibration(Lake(args.lake), limit=args.limit)
+    elif args.command == "broker-truth":
+        result = admit_broker_truth(
+            Lake(args.lake),
+            read_statement(args.journal_statement),
+            read_statement(args.broker_statement),
+            read_public(args.journal_public),
+            read_public(args.broker_public),
+            account_hash=args.account_hash,
+        )
+    elif args.command == "capacity-observatory":
+        result = run_capacity(Lake(args.lake), limit=args.limit)
+    elif args.command == "research-frontier":
+        result = run_frontier(Lake(args.lake), limit=args.limit)
+    elif args.command == "research-budget":
+        lake = Lake(args.lake)
+        anchor = lake.verify()
+        frontier = research_inventory(list(lake.records(kind="RESEARCH", through=anchor[0])))
+        result = budget_plan(
+            frontier,
+            read_statement(args.cost_estimates),
+            args.budget_cents,
+            family_cap_cents=args.family_cap_cents,
+        )
     elif args.command == "predictive-trials":
         result = run_predictive_trials(Lake(args.lake), limit=args.limit)
     elif args.command == "capital-preservation":

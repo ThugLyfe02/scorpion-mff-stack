@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from test_compound_registered_evidence import P, event, pulses, quote, reg
 
+from scorpion.compound import calibration_observatory as calibration
 from scorpion.compound import capital_preservation as preservation
 from scorpion.compound import decision_attribution as attribution
 from scorpion.compound import predictive_health as health
@@ -186,6 +187,13 @@ def test_actual_ledger_prospective_receipts_and_late_miss(tmp_path, monkeypatch)
     assert (
         inventory(lake)["capital_preservation"]["assessments"] == preservation_result["assessments"]
     )
+    calibrated = calibration.audit(lake, holdout, now=close + timedelta(seconds=9))
+    assert calibrated["opportunities"] == 8 and calibrated["receipts"] == 7
+    all_rows = next(r for r in calibrated["strata"] if r["stratum"] == "ALL")
+    assert all_rows["missing_receipt"] == 1
+    assert sum(b["forecast_count"] for b in all_rows["bins"]) == 7
+    assert calibration.audit(lake, holdout, now=close + timedelta(seconds=10)) == calibrated
+    assert inventory(lake)["calibration_observatory"]["receipts"] == 7
     monkeypatch.setattr(model, "FOLLOW_THRESHOLD", 0.8)
     with pytest.raises(IntegrityError, match="recipe"):
         trials.score(lake, holdout)
@@ -321,7 +329,10 @@ def test_settlement_uses_one_durable_lake():
         "execution-trials",
         "execution-genome",
         "execution-truth",
+        "capacity-observatory",
+        "research-frontier",
         "predictive-trials",
+        "calibration-observatory",
         "predictive-health",
         "decision-attribution",
         "capital-preservation",
