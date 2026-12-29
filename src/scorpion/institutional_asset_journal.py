@@ -20,6 +20,7 @@ from . import institutional_decay_atlas as decay
 from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
 from . import institutional_execution_regret as regret
+from . import institutional_execution_transfer as transfer
 from . import institutional_learning_rules as learning_rules
 from . import institutional_model_audit as audit
 from . import institutional_regime_qualification as regime
@@ -90,6 +91,9 @@ class Registry:
         self.capital_results: dict[str, dict[str, Any]] = {}
         self.capital_witnesses: dict[tuple[str, str], dict[str, Any]] = {}
         self.capital_parent_pins: set[str] = set()
+        self.transfer_plans: dict[str, dict[str, Any]] = {}
+        self.transfer_results: dict[str, dict[str, Any]] = {}
+        self.transfer_targets: set[str] = set()
         self.execution_clients: set[str] = set()
         self.execution_brokers: set[str] = set()
         self.execution_sources: set[str] = set()
@@ -350,6 +354,21 @@ class Registry:
                     payload):
                 raise ValueError("capital result replay differs")
             self.capital_results[policy_pin] = payload
+        elif schema == transfer.PLAN:
+            clock, target = transfer.register(payload, self)
+            pin = stable_hash(payload)
+            self.transfer_plans[pin] = payload
+            self.transfer_targets.add(target)
+        elif schema == transfer.RESULT:
+            pin = digest(payload["plan_sha256"])
+            transfer_plan = self.transfer_plans.get(pin)
+            if transfer_plan is None or pin in self.transfer_results:
+                raise ValueError("transfer plan unregistered or finalized")
+            clock = payload["as_of_ns"]
+            if canonical_json(transfer.assess(transfer_plan, self, as_of_ns=clock)) != canonical_json(
+                    payload):
+                raise ValueError("transfer result replay differs")
+            self.transfer_results[pin] = payload
         elif schema == PLAN_SCHEMA:
             cases, _ = validate_plan(payload)
             campaign = payload["campaign"]
@@ -501,6 +520,8 @@ def verify(path: Path, expected: str) -> dict[str, Any]:
             "capital_policies": len(registry.capital_policies),
             "capital_replay_witnesses": len(registry.capital_witnesses),
             "capital_results": len(registry.capital_results),
+            "transfer_plans": len(registry.transfer_plans),
+            "transfer_results": len(registry.transfer_results),
             "source_authenticity_verified": False, "authorizes_orders": False}
 
 

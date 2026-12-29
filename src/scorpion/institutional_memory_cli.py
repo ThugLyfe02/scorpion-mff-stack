@@ -13,8 +13,10 @@ from . import institutional_economic_graph as economics
 from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
 from . import institutional_execution_regret as regret
+from . import institutional_execution_transfer as transfer
 from . import institutional_learning_rules as learning_rules
 from . import institutional_model_audit as audit
+from . import institutional_portfolio_stress as stress
 from . import institutional_regime_qualification as regime
 from . import institutional_research_allocation as allocation
 from . import institutional_research_portfolio as portfolio
@@ -44,6 +46,31 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
         raise ValueError("memory manifest scope")
     schema = manifest.get("schema")
     base = {"schema", "authority"}
+    if schema in (transfer.PLAN, transfer.FINALIZE, transfer.YIELD_INPUT, stress.INPUT):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if as_of_ns < registry.last_clock:
+            raise ValueError("transfer or stress clock regression")
+        if schema == stress.INPUT:
+            return stress.simulate(manifest, head=expected, as_of_ns=as_of_ns), expected
+        if schema == transfer.YIELD_INPUT:
+            _fields(manifest, base)
+            return transfer.yield_report(registry, head=expected, as_of_ns=as_of_ns), expected
+        if schema == transfer.PLAN:
+            if as_of_ns != manifest["frozen_ns"]:
+                raise ValueError("transfer registration requires freeze clock")
+            head = append(path, expected, manifest)
+            return {"schema": "scorpion.execution-transfer-registration.v1",
+                    "authority": "RESEARCH_ONLY", "plan_sha256": stable_hash(manifest),
+                    "authorizes_orders": False}, head
+        _fields(manifest, base | {"plan_sha256"})
+        transfer_pin = digest(manifest["plan_sha256"])
+        transfer_plan = registry.transfer_plans.get(transfer_pin)
+        if transfer_plan is None or transfer_pin in registry.transfer_results:
+            raise ValueError("transfer plan unregistered or finalized")
+        transfer_report = transfer.assess(transfer_plan, registry, as_of_ns=as_of_ns)
+        return transfer_report, append(path, expected, transfer_report)
     if schema == allocation.INPUT:
         with closing(_connect(path)) as db, db:
             db.execute("BEGIN")

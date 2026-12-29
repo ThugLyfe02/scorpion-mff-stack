@@ -29,8 +29,13 @@ def signed(private: Ed25519PrivateKey, role: str, payload: dict[str, Any]) -> di
 
 
 class TestExecutionRegret(unittest.TestCase):
+    case_start = 1
+    campaign = "a"*32
+    revision = "b"*64
+
     def setUp(self) -> None:
         capture = fx.TestExecutionStress()
+        capture.case_start = self.case_start
         capture.setUp()
         self.addCleanup(capture.doCleanups)
         self.source = capture.source
@@ -38,7 +43,7 @@ class TestExecutionRegret(unittest.TestCase):
         supervisor, observer, archive = (Ed25519PrivateKey.generate() for _ in range(3))
         self.reviewer = Ed25519PrivateKey.generate()
         registered = {"schema": "scorpion.twin-calibration-plan.v1", "authority": "RESEARCH_ONLY",
-                      "campaign": "a"*32, "account_pin": "a"*64, "data_class": "SYNTHETIC",
+                      "campaign": self.campaign, "account_pin": "a"*64, "data_class": "SYNTHETIC",
                       "frozen_ns": fx.T, "cases": [
                           {"scenario": s,
                            "client_order_sha256": stable_hash(("client", s["identity"])),
@@ -48,7 +53,7 @@ class TestExecutionRegret(unittest.TestCase):
                        "plan": signed(supervisor, "supervisor", registered),
                        "plan_pin": stable_hash(registered), "supervisor_key": key(supervisor),
                        "observer_key": key(observer), "archive_reviewer_key": key(archive),
-                       "account_pin": "a"*64, "model_revision_sha256": "b"*64}
+                       "account_pin": "a"*64, "model_revision_sha256": self.revision}
         obs = {"schema": "scorpion.twin-calibration-observation.v1", "authority": "RESEARCH_ONLY",
                "account_pin": "a"*64, "plan_sha256": stable_hash(registered),
                "data_class": "SYNTHETIC",

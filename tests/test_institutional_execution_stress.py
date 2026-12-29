@@ -21,6 +21,8 @@ T = 1_700_000_000_000_000_000
 
 
 class TestExecutionStress(unittest.TestCase):
+    case_start = 1
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -43,7 +45,8 @@ class TestExecutionStress(unittest.TestCase):
         events = []
         for i in range(5):
             decision = T+100+i*1000
-            self.cases.append(asdict(Scenario(f"{i+1:032x}", "V", "XYZ", decision, 10, 100,
+            self.cases.append(asdict(Scenario(f"{i+self.case_start:032x}", "V", "XYZ",
+                                              decision, 10, 100,
                                               "BUY", 5, 101, 1000, 0)))
             for time, action, name, side, price, size in [
                 (decision-40, "RESET", "", "", 0, 0),

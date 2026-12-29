@@ -96,6 +96,27 @@ def graph(registry: Registry, *, revision: str, account: str, data_class: str,
                              registry.regret_results[rpin]["status"]), "MATCHES")
         if result:
             edge(node("CAPITAL_REPORT", result["report_sha256"], result["status"]), p, "FINALIZES")
+    transfer_links = 0
+    for pin, plan in registry.transfer_plans.items():
+        endpoints = [plan["source_policy_sha256"], plan["target_policy_sha256"]]
+        policies = [registry.capital_policies[p] for p in endpoints]
+        if not any((policy["model_revision_sha256"], policy["account_pin"], policy["data_class"])
+                   == (revision, account, data_class) for policy in policies):
+            continue
+        transfer_links += 1
+        result = registry.transfer_results.get(pin)
+        t = node("EXECUTION_TRANSFER_PLAN", pin, "FINALIZED" if result else "UNRESOLVED")
+        for endpoint, policy, relation in zip(endpoints, policies,
+                                               ("DECLARES_SOURCE", "PRECOMMITS_TARGET"), strict=True):
+            capital_result = registry.capital_results.get(endpoint)
+            capital_node = node("CAPITAL_POLICY", endpoint,
+                                "FINALIZED" if capital_result else "UNRESOLVED")
+            edge(t, capital_node, relation)
+            edge(capital_node, node("DECLARED_MODEL_REVISION", policy["model_revision_sha256"],
+                                   "IDENTITY_DECLARATION_ONLY"), "DECLARES_REVISION")
+        if result:
+            edge(node("EXECUTION_TRANSFER_REPORT", result["report_sha256"], result["status"]),
+                 t, "FINALIZES")
     # Prediction-side joins are *only* same declared digest; different targets,
     # data classes and forecast populations must never be counted as execution samples.
     prediction_links = 0
@@ -122,7 +143,9 @@ def graph(registry: Registry, *, revision: str, account: str, data_class: str,
               "nodes": [nodes[k] for k in sorted(nodes)],
               "edges": [{"from": a, "to": b, "relation": r} for a, b, r in sorted(edges)],
               "execution_campaigns": len(parents), "regret_campaigns": len(members),
-              "related_prediction_plans": prediction_links, "counts_independent_samples": False,
+              "related_prediction_plans": prediction_links,
+              "execution_transfer_plans": transfer_links,
+              "counts_independent_samples": False,
               "model_deployment_verified": False, "prediction_execution_causality_verified": False,
               "source_authenticity_verified": False, "authorizes_orders": False,
               "authorizes_training": False, "authorizes_model_promotion": False}
