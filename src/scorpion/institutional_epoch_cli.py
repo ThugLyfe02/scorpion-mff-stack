@@ -8,6 +8,7 @@ from typing import Any
 
 from . import institutional_capture_epoch as epoch
 from .execution_meta_labels import _fields
+from .institutional_capture_checkpoint import _private_directory
 from .institutional_capture_spool import _object
 from .institutional_evidence_vault import _read
 from .market_intelligence_assets import digest
@@ -70,7 +71,7 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     try:
-        epoch._private_directory(args.out.parent)
+        _private_directory(args.out.parent)
         if args.out.exists() or args.out.is_symlink():
             raise ValueError("epoch report already exists")
         raw = _read(args.manifest, 1 << 20, private=True)
