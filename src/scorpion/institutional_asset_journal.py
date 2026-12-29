@@ -25,6 +25,7 @@ from . import institutional_learning_rules as learning_rules
 from . import institutional_model_audit as audit
 from . import institutional_regime_qualification as regime
 from . import institutional_research_portfolio as portfolio
+from . import institutional_transfer_passport as passport
 from .execution_meta_labels import _fields, _unique_json
 from .institutional_benchmark import PLAN_SCHEMA, REPORT_SCHEMA, validate_plan, verify_result
 from .institutional_evidence_atlas import HORIZONS
@@ -94,6 +95,9 @@ class Registry:
         self.transfer_plans: dict[str, dict[str, Any]] = {}
         self.transfer_results: dict[str, dict[str, Any]] = {}
         self.transfer_targets: set[str] = set()
+        self.passport_policies: dict[str, dict[str, Any]] = {}
+        self.passport_entries: dict[str, dict[str, Any]] = {}
+        self.passport_transfer_pins: set[str] = set()
         self.execution_clients: set[str] = set()
         self.execution_brokers: set[str] = set()
         self.execution_sources: set[str] = set()
@@ -369,6 +373,13 @@ class Registry:
                     payload):
                 raise ValueError("transfer result replay differs")
             self.transfer_results[pin] = payload
+        elif schema == passport.POLICY:
+            clock, transfer_pin = passport.register(payload, self)
+            self.passport_policies[stable_hash(payload)] = payload
+            self.passport_transfer_pins.add(transfer_pin)
+        elif schema == passport.ENTRY:
+            passport_pin, clock = passport.verify_entry(payload, self)
+            self.passport_entries[passport_pin] = payload
         elif schema == PLAN_SCHEMA:
             cases, _ = validate_plan(payload)
             campaign = payload["campaign"]
@@ -522,6 +533,8 @@ def verify(path: Path, expected: str) -> dict[str, Any]:
             "capital_results": len(registry.capital_results),
             "transfer_plans": len(registry.transfer_plans),
             "transfer_results": len(registry.transfer_results),
+            "passport_policies": len(registry.passport_policies),
+            "passport_entries": len(registry.passport_entries),
             "source_authenticity_verified": False, "authorizes_orders": False}
 
 

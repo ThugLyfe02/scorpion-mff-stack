@@ -15,6 +15,7 @@ from scorpion import institutional_capital_qualification as capital
 from scorpion import institutional_economic_graph as graph
 from scorpion import institutional_execution_transfer as transfer
 from scorpion import institutional_portfolio_stress as stress
+from scorpion import institutional_transfer_passport as passport
 from scorpion.institutional_asset_journal import _scan, append, verify
 from scorpion.institutional_memory_cli import run
 from scorpion.market_asset_memory import GENESIS, _connect
@@ -182,6 +183,77 @@ class TestTransfer(unittest.TestCase):
         result = transfer.assess(self.plan, registry, as_of_ns=self.plan["deadline_ns"]+1)
         self.assertIsNone(result["target_report_sha256"])
         self.assertIn("TARGET_MISSING_AT_DEADLINE", result["flags"])
+
+    def passport_policy(self, private: Ed25519PrivateKey) -> dict[str, Any]:
+        return {"schema": passport.POLICY, "authority": "RESEARCH_ONLY",
+                "transfer_plan_sha256": stable_hash(self.plan),
+                "reviewer_key": regret_fixture.key(private), "frozen_ns": self.plan["frozen_ns"],
+                "review_by_ns": self.plan["deadline_ns"]+100,
+                "expires_ns": self.plan["deadline_ns"]+200}
+
+    def test_independent_passport_and_external_signature(self) -> None:
+        self.register()
+        private = Ed25519PrivateKey.generate()
+        policy = self.passport_policy(private)
+        _, self.head = run(self.db, self.head, policy, as_of_ns=self.plan["frozen_ns"])
+        self.finish_target()
+        self.finalize()
+        clock = self.plan["deadline_ns"]
+        manifest = {"schema": passport.PREVIEW, "authority": "RESEARCH_ONLY",
+                    "policy_sha256": stable_hash(policy), "decision": passport.APPROVE}
+        receipt, same = run(self.db, self.head, manifest, as_of_ns=clock)
+        self.assertEqual(same, self.head)
+        manifest.update(schema=passport.FINALIZE,
+                        signature=private.sign(passport.signing_bytes(receipt)).hex())
+        entry, self.head = run(self.db, self.head, manifest, as_of_ns=clock)
+        external = {"trusted_key": policy["reviewer_key"], "expected_policy": stable_hash(policy),
+                    "expected_plan": stable_hash(self.plan), "expected_data_class": "SYNTHETIC",
+                    "as_of_ns": clock}
+        verified = passport.verify_capsule(entry, **external)
+        self.assertEqual(verified["decision"], passport.APPROVE)
+        self.assertFalse(verified["authorizes_training"])
+        self.assertEqual(verify(self.db, self.head)["passport_entries"], 1)
+        export, same = run(self.db, self.head, {"schema": passport.EXPORT,
+                           "authority": "RESEARCH_ONLY", "policy_sha256": stable_hash(policy)},
+                           as_of_ns=clock)
+        self.assertEqual(export, entry)
+        self.assertEqual(same, self.head)
+        self.assertNotIn("account_pin", receipt)
+        self.assertNotIn("cells", receipt)
+        with self.assertRaises(ValueError):
+            passport.verify_capsule(entry, **{**external, "as_of_ns": policy["expires_ns"]})
+        with self.assertRaises(ValueError):
+            passport.verify_capsule(entry, **{**external, "expected_data_class":
+                                               "DECLARED_EXTERNAL_PAPER"})
+        with self.assertRaises(ValueError):
+            passport.verify_capsule(entry, **{**external, "trusted_key": regret_fixture.key(
+                Ed25519PrivateKey.generate())})
+        altered = deepcopy(entry)
+        altered["receipt"]["authorizes_orders"] = True
+        with self.assertRaises(ValueError):
+            passport.verify_capsule(altered, **external)
+        with self.assertRaisesRegex(ValueError, "finalized"):
+            run(self.db, self.head, manifest, as_of_ns=clock)
+
+    def test_failed_transfer_cannot_receive_acceptance(self) -> None:
+        self.register()
+        private = Ed25519PrivateKey.generate()
+        policy = self.passport_policy(private)
+        with self.assertRaisesRegex(ValueError, "conflicts"):
+            append(self.db, self.head, {**policy, "reviewer_key": self.target_policy["witness_key"]})
+        _, self.head = run(self.db, self.head, policy, as_of_ns=self.plan["frozen_ns"])
+        self.finalize()
+        manifest = {"schema": passport.PREVIEW, "authority": "RESEARCH_ONLY",
+                    "policy_sha256": stable_hash(policy), "decision": passport.APPROVE}
+        clock = self.plan["deadline_ns"]
+        with self.assertRaisesRegex(ValueError, "inconsistent"):
+            run(self.db, self.head, manifest, as_of_ns=clock)
+        manifest["decision"] = passport.REJECT
+        receipt, _ = run(self.db, self.head, manifest, as_of_ns=clock)
+        manifest.update(schema=passport.FINALIZE,
+                        signature=private.sign(passport.signing_bytes(receipt)).hex())
+        result, self.head = run(self.db, self.head, manifest, as_of_ns=clock)
+        self.assertEqual(result["receipt"]["decision"], passport.REJECT)
 
     def test_forged_result_cannot_append(self) -> None:
         self.register()

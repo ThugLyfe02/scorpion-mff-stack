@@ -20,6 +20,7 @@ from . import institutional_portfolio_stress as stress
 from . import institutional_regime_qualification as regime
 from . import institutional_research_allocation as allocation
 from . import institutional_research_portfolio as portfolio
+from . import institutional_transfer_passport as passport
 from .execution_meta_labels import _fields
 from .institutional_asset_catalog import (
     catalog,
@@ -46,6 +47,42 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
         raise ValueError("memory manifest scope")
     schema = manifest.get("schema")
     base = {"schema", "authority"}
+    if schema in (passport.POLICY, passport.PREVIEW, passport.FINALIZE, passport.EXPORT):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if as_of_ns < registry.last_clock:
+            raise ValueError("passport clock regression")
+        if schema == passport.POLICY:
+            if manifest["frozen_ns"] != as_of_ns:
+                raise ValueError("passport registration requires freeze clock")
+            head = append(path, expected, manifest)
+            return {"schema": "scorpion.transfer-passport-registration.v1",
+                    "authority": "RESEARCH_ONLY", "policy_sha256": stable_hash(manifest),
+                    "authorizes_orders": False}, head
+        passport_pin = digest(manifest["policy_sha256"])
+        passport_policy = registry.passport_policies.get(passport_pin)
+        if passport_policy is None:
+            raise ValueError("passport unknown policy")
+        if schema == passport.EXPORT:
+            _fields(manifest, base | {"policy_sha256"})
+            passport_entry = registry.passport_entries.get(passport_pin)
+            if passport_entry is None:
+                raise ValueError("passport requires signed review")
+            integer(as_of_ns, passport_entry["receipt"]["reviewed_ns"],
+                    passport_policy["expires_ns"]-1)
+            return passport_entry, expected
+        keys = base | {"policy_sha256", "decision"}
+        _fields(manifest, keys if schema == passport.PREVIEW else keys | {"signature"})
+        if passport_pin in registry.passport_entries:
+            raise ValueError("passport already finalized")
+        passport_receipt = passport.receipt(passport_policy, registry, reviewed_ns=as_of_ns,
+                                            decision=manifest["decision"])
+        if schema == passport.PREVIEW:
+            return passport_receipt, expected
+        signed_passport = {"schema": passport.ENTRY, "authority": "RESEARCH_ONLY",
+                           "receipt": passport_receipt, "signature": manifest["signature"]}
+        return signed_passport, append(path, expected, signed_passport)
     if schema in (transfer.PLAN, transfer.FINALIZE, transfer.YIELD_INPUT, stress.INPUT):
         with closing(_connect(path)) as db, db:
             db.execute("BEGIN")

@@ -117,6 +117,17 @@ def graph(registry: Registry, *, revision: str, account: str, data_class: str,
         if result:
             edge(node("EXECUTION_TRANSFER_REPORT", result["report_sha256"], result["status"]),
                  t, "FINALIZES")
+        for passport_pin, policy in registry.passport_policies.items():
+            if policy["transfer_plan_sha256"] != pin:
+                continue
+            passport_entry = registry.passport_entries.get(passport_pin)
+            policy_node = node("TRANSFER_PASSPORT_POLICY", passport_pin,
+                               "FINALIZED" if passport_entry else "UNRESOLVED")
+            edge(policy_node, t, "PRECOMMITS_REVIEW")
+            if passport_entry:
+                edge(node("TRANSFER_PASSPORT", stable_hash(passport_entry),
+                          passport_entry["receipt"]["decision"]), policy_node,
+                     "ATTESTS_DIAGNOSTIC_ONLY")
     # Prediction-side joins are *only* same declared digest; different targets,
     # data classes and forecast populations must never be counted as execution samples.
     prediction_links = 0

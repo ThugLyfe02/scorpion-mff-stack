@@ -80,3 +80,31 @@ All manifests use the same private memory CLI and externally pinned journal
 head. Simulator and yield queries do not mutate the journal. The simulator
 returns a manifest commitment and journal head for reproducibility, not
 evidence that a broker held those positions or that the scenarios occurred.
+
+## Independent cross-system diagnostic passport
+
+Optional `scorpion.transfer-passport-policy.v1` registration binds a transfer
+plan, a separate Ed25519 review key, freeze, review deadline and expiration.
+Register before target decisions or observations; the reviewer key cannot
+match any of the existing capital witness, regret, or execution reviewer
+keys on either endpoint. Capture-specific key custody and actual independence
+remain external obligations. One review per transfer, including rejection.
+
+After the transfer result, preview `scorpion.transfer-passport-preview-input.v1`
+with policy SHA-256 and decision (`ACCEPT_DIAGNOSTIC_ONLY` or
+`REJECT_DIAGNOSTIC`); only a threshold-passing transfer can be accepted.
+Sign the exact preview receipt using the precommitted key and
+`signing_bytes`; finalize `scorpion.transfer-passport-finalize-input.v1`
+at the same declared review clock, with signature. Journal replay recomputes
+the receipt and verifies the signature; no duplicate admission. Export
+`scorpion.transfer-passport-export-input.v1` before expiration, with policy
+SHA-256. The compact signed capsule contains digests and dispositions, not
+symbols, account IDs, raw reports, prices or capture locations.
+
+The receiver can use `institutional_transfer_passport.verify_capsule` with
+separately pinned trusted public key, expected policy and transfer plan
+digests, expected data class and current time. This is a cryptographic
+verification interface, not a deployed RSI/HIVE importer. Receiver-managed
+deduplication, revocation, source-evidence validation and licensing remain
+required. A signed negative finding is transferable as a rejection; no
+capsule grants order, training or model-promotion authority.
