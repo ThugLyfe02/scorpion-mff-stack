@@ -27,6 +27,12 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check src tests
       - run: mypy src/scorpion
+      - name: Rehearse signed prospective campaign authority
+        env:
+          PYTHONPATH: src:tests
+        run: |
+          python -m unittest -v test_hive_campaign_authority
+          python -c 'import json; from test_hive_campaign_authority import synthetic_report; print(json.dumps(synthetic_report(), sort_keys=True))' > hive-campaign-authority-report.json
       - run: pytest
       - name: Run isolated HIVE canary without credentials
         run: python -m scorpion.hive_canary > hive-canary-report.json
@@ -64,6 +70,7 @@ jobs:
           path: |
             hive-canary-report.json
             hive-qualification-report.json
+            hive-campaign-authority-report.json
             paper-runtime-lab-report.json
             aegis-mirage-report.json
             aegis-foundry-report.json
