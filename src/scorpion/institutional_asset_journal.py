@@ -15,12 +15,14 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from . import institutional_broker_authority as broker_authority
 from . import institutional_capital_qualification as capital
 from . import institutional_decay_atlas as decay
 from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
 from . import institutional_execution_regret as regret
 from . import institutional_execution_transfer as transfer
+from . import institutional_integrity as integrity
 from . import institutional_learning_rules as learning_rules
 from . import institutional_model_audit as audit
 from . import institutional_regime_qualification as regime
@@ -52,6 +54,12 @@ def initialize(path: Path) -> None:
 class Registry:
     def __init__(self) -> None:
         self.portfolio = portfolio.Portfolio()
+        self.broker_challenges: dict[str, dict[str, Any]] = {}
+        self.broker_evidence: dict[str, dict[str, Any]] = {}
+        self.broker_nonces: set[str] = set()
+        self.broker_snapshot_sources: set[str] = set()
+        self.contamination_policy: dict[str, Any] | None = None
+        self.contamination_incidents: dict[str, dict[str, Any]] = {}
         self.identities: set[str] = set()
         self.sources: set[str] = set()
         self.intervals: dict[tuple[str, str], list[tuple[int, int]]] = defaultdict(list)
@@ -130,7 +138,41 @@ class Registry:
 
     def consume(self, payload: dict[str, Any]) -> None:
         schema = payload.get("schema")
-        if schema == portfolio.POLICY:
+        if schema == broker_authority.CHALLENGE:
+            _fields(payload, {"schema", "authority", "challenge"})
+            challenge = payload["challenge"]
+            clock = broker_authority.validate_challenge(challenge)
+            nonce = challenge["nonce_sha256"]
+            if payload["authority"] != "RESEARCH_ONLY" or nonce in self.broker_nonces:
+                raise ValueError("broker challenge authority or nonce reuse")
+            self.broker_nonces.add(nonce)
+            self.broker_challenges[stable_hash(challenge)] = challenge
+        elif schema == broker_authority.ENTRY:
+            _fields(payload, {"schema", "authority", "manifest", "as_of_ns"})
+            manifest = payload["manifest"]
+            pin = digest(manifest["challenge_pin"])
+            challenge = self.broker_challenges.get(pin)
+            if (payload["authority"] != "RESEARCH_ONLY" or challenge is None
+                    or challenge != manifest["challenge"] or pin in self.broker_evidence):
+                raise ValueError("broker challenge unregistered or consumed")
+            clock = integer(payload["as_of_ns"], self.last_clock, MAX_NS)
+            report = broker_authority.evaluate(manifest, head=challenge["journal_head"],
+                                               as_of_ns=clock)
+            sources = {manifest["solvency"][k]["payload"]["source_sha256"]
+                       for k in ("broker_snapshot", "ledger_snapshot")}
+            if len(sources) != 2 or sources & self.broker_snapshot_sources:
+                raise ValueError("broker source reuse")
+            self.broker_snapshot_sources |= sources
+            self.broker_evidence[pin] = broker_authority.admitted(report)
+        elif schema == integrity.POLICY:
+            if self.contamination_policy is not None:
+                raise ValueError("quarantine policy immutable")
+            clock = integrity.register(payload)
+            self.contamination_policy = payload
+        elif schema == integrity.INCIDENT:
+            clock = integrity.verify(payload, self)
+            self.contamination_incidents[payload["receipt"]["case_sha256"]] = payload
+        elif schema == portfolio.POLICY:
             clock = self.portfolio.register(payload)
         elif schema == portfolio.RESERVE:
             clock = self.portfolio.reserve(payload, self.learning_plans, self.learning_results)
@@ -375,10 +417,14 @@ class Registry:
             self.transfer_results[pin] = payload
         elif schema == passport.POLICY:
             clock, transfer_pin = passport.register(payload, self)
+            if transfer_pin in integrity.blocked(self):
+                raise ValueError("quarantined transfer evidence")
             self.passport_policies[stable_hash(payload)] = payload
             self.passport_transfer_pins.add(transfer_pin)
         elif schema == passport.ENTRY:
             passport_pin, clock = passport.verify_entry(payload, self)
+            if passport_pin in integrity.blocked(self):
+                raise ValueError("quarantined passport evidence")
             self.passport_entries[passport_pin] = payload
         elif schema == PLAN_SCHEMA:
             cases, _ = validate_plan(payload)
@@ -491,6 +537,10 @@ def _scan(db: sqlite3.Connection, expected: str) -> tuple[int, int, Registry]:
         if (seq != index or parent != previous or _link(seq, parent, payload) != head
                 or canonical_json(payload).encode() != raw):
             raise ValueError("asset journal link integrity")
+        if payload.get("schema") == broker_authority.CHALLENGE:
+            challenge = payload.get("challenge")
+            if not isinstance(challenge, dict) or challenge.get("journal_head") != previous:
+                raise ValueError("broker challenge prior head mismatch")
         registry.consume(payload)
         previous = head
     if expected != previous:
@@ -509,6 +559,9 @@ def append(path: Path, expected: str, payload: dict[str, Any]) -> str:
         if count >= MAX_ENTRIES or size+len(raw) > MAX_BYTES:
             raise ValueError("journal storage bound")
         # Normalize to the same representation that is validated during replay.
+        if (payload.get("schema") == broker_authority.CHALLENGE
+                and payload["challenge"]["journal_head"] != expected):
+            raise ValueError("broker challenge prior head mismatch")
         registry.consume(_unique_json(raw))
         head = _link(count+1, expected, payload)
         db.execute("INSERT INTO assets VALUES (?,?,?,?)", (count+1, expected, head, raw))
@@ -535,6 +588,9 @@ def verify(path: Path, expected: str) -> dict[str, Any]:
             "transfer_results": len(registry.transfer_results),
             "passport_policies": len(registry.passport_policies),
             "passport_entries": len(registry.passport_entries),
+            "broker_challenges": len(registry.broker_challenges),
+            "broker_evidence": len(registry.broker_evidence),
+            "contamination_incidents": len(registry.contamination_incidents),
             "source_authenticity_verified": False, "authorizes_orders": False}
 
 

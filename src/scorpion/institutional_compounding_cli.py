@@ -10,6 +10,8 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from . import institutional_replay_observatory as replay
+from . import institutional_risk_scenarios as scenarios
 from .execution_meta_labels import _fields
 from .institutional_alpha_surveillance import assess
 from .institutional_asset_journal import append
@@ -66,6 +68,21 @@ def execute(manifest: dict[str, Any], as_of_ns: int) -> dict[str, Any]:
                    "authority": "RESEARCH_ONLY", "authorization_payload": payload,
                    "witness_signature_present": False, "authorizes_orders": False}
         return {**preview, "report_sha256": stable_hash(preview)}
+    if schema == scenarios.INPUT:
+        return scenarios.generate(manifest, as_of_ns=as_of_ns)
+    if schema == replay.INPUT:
+        _fields(manifest, base | {"captures", "plan", "plan_pin"})
+        captures = manifest["captures"]
+        if not isinstance(captures, list) or len(captures) > 16:
+            raise ValueError("observatory capture roster")
+        replay_sources = {}
+        for row in captures:
+            source = _source(row)
+            if source.policy_pin in replay_sources:
+                raise ValueError("duplicate observatory capture policy")
+            replay_sources[source.policy_pin] = source
+        return replay.observe(manifest["plan"], replay_sources,
+                              plan_pin=manifest["plan_pin"], as_of_ns=as_of_ns)
     if schema == CONTINUITY_INPUT:
         _fields(manifest, base | {"captures", "plan"})
         rows = manifest["captures"]

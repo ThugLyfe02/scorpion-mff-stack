@@ -7,13 +7,16 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from . import institutional_broker_authority as broker_authority
 from . import institutional_capital_qualification as capital
 from . import institutional_decay_atlas as decay
 from . import institutional_economic_graph as economics
+from . import institutional_economic_observatory as observatory
 from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
 from . import institutional_execution_regret as regret
 from . import institutional_execution_transfer as transfer
+from . import institutional_integrity as integrity
 from . import institutional_learning_rules as learning_rules
 from . import institutional_model_audit as audit
 from . import institutional_portfolio_stress as stress
@@ -49,6 +52,49 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
         raise ValueError("memory manifest scope")
     schema = manifest.get("schema")
     base = {"schema", "authority"}
+    if schema == broker_authority.CHALLENGE:
+        if manifest["challenge"]["frozen_ns"] != as_of_ns:
+            raise ValueError("broker challenge freeze mismatch")
+        head = append(path, expected, manifest)
+        return {"schema": "scorpion.broker-challenge-registration.v1", "authority": "RESEARCH_ONLY",
+                "challenge_sha256": stable_hash(manifest["challenge"]),
+                "authorizes_orders": False}, head
+    if schema == broker_authority.FINALIZE:
+        _fields(manifest, base | {"manifest"})
+        inner = manifest["manifest"]
+        receipt = broker_authority.evaluate(inner, head=inner["challenge"]["journal_head"],
+                                            as_of_ns=as_of_ns)
+        entry = {"schema": broker_authority.ENTRY, "authority": "RESEARCH_ONLY",
+                 "manifest": inner, "as_of_ns": as_of_ns}
+        head = append(path, expected, entry)
+        return broker_authority.admitted(receipt), head
+    if schema in (broker_authority.INPUT, observatory.FRAGILITY, observatory.OPPORTUNITY):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if as_of_ns < registry.last_clock:
+            raise ValueError("observatory clock regression")
+        if schema == broker_authority.INPUT:
+            return broker_authority.evaluate(manifest, head=expected, as_of_ns=as_of_ns), expected
+        if schema == observatory.FRAGILITY:
+            return observatory.fragility(registry, manifest, head=expected,
+                                        as_of_ns=as_of_ns), expected
+        _fields(manifest, base)
+        return observatory.opportunity(registry, head=expected, as_of_ns=as_of_ns), expected
+    if schema in (integrity.POLICY, integrity.INCIDENT, "scorpion.dependency-cartography-input.v1"):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if schema == "scorpion.dependency-cartography-input.v1":
+            _fields(manifest, base)
+            return integrity.report(registry, head=expected, as_of_ns=as_of_ns), expected
+        clock = (manifest["frozen_ns"] if schema == integrity.POLICY
+                 else manifest["receipt"]["reviewed_ns"])
+        if clock != as_of_ns:
+            raise ValueError("quarantine clock mismatch")
+        return {"schema": "scorpion.quarantine-admission.v1", "authority": "RESEARCH_ONLY",
+                "payload_sha256": stable_hash(manifest), "authorizes_orders": False}, append(
+                    path, expected, manifest)
     if schema in (frontier.CAPACITY_INPUT, frontier.GENEALOGY_INPUT, solvency.INPUT,
                   solvency.COMPARE_INPUT):
         with closing(_connect(path)) as db, db:
@@ -78,12 +124,12 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
                     "authorizes_orders": False}, head
         passport_pin = digest(manifest["policy_sha256"])
         passport_policy = registry.passport_policies.get(passport_pin)
-        if passport_policy is None:
+        if passport_policy is None or passport_pin in integrity.blocked(registry):
             raise ValueError("passport unknown policy")
         if schema == passport.EXPORT:
             _fields(manifest, base | {"policy_sha256"})
             passport_entry = registry.passport_entries.get(passport_pin)
-            if passport_entry is None:
+            if passport_entry is None or stable_hash(passport_entry) in integrity.blocked(registry):
                 raise ValueError("passport requires signed review")
             integer(as_of_ns, passport_entry["receipt"]["reviewed_ns"],
                     passport_policy["expires_ns"]-1)
