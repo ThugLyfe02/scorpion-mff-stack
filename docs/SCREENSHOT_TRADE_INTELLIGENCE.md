@@ -31,7 +31,13 @@ separate. Do not bypass its activation, reconciliation, eligibility or risk gate
 4. The institutional memory CLI admits the signed source/OCR/quote evidence to
    its private CAS journal. An explicitly precommitted shadow campaign can
    automatically book a hypothetical entry in the same atomic transaction.
-   Every successful/abstaining observation stays in the journal. No broker
+   The single-event `screenshot_worker.process` coordinator runs these steps automatically
+   from an authorized signed source envelope and image: rejects replay before OCR,
+   obtains an independently signed OCR receipt, calls a quote-only provider with
+   the resolved contract (never OCR instructions), and atomically books via CAS.
+   The deployment supplies separate signer and quote callbacks with bounded RPC
+   timeouts and externally retained heads. No Discord or broker login is done
+   inside the worker. Every successful/abstaining observation stays in the journal. No broker
    receipt is fabricated. The receiver returns only review-only intent records.
 
 ### Screenshot contract

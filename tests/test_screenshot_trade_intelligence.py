@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import struct
 import zlib
 from datetime import UTC, datetime
@@ -14,6 +15,7 @@ from scorpion import institutional_failure_memory as failure
 from scorpion import institutional_integrity as integrity
 from scorpion import screenshot_shadow_campaign as shadow
 from scorpion import screenshot_trade_intelligence as screen
+from scorpion import screenshot_worker as worker
 from scorpion.config import CHANNELS, GUILD_ID
 from scorpion.institutional_asset_journal import append, verify
 from scorpion.institutional_memory_cli import run
@@ -225,3 +227,48 @@ def test_labeled_options_king_template_and_no_discretionary_suffix(fixture: Any)
     assert screen.evaluate(p, changed)["candidate"] is None
     partial = evidence(p, keys, text=labeled.replace("2027-01-15", "JAN 15"))
     assert screen.evaluate(p, partial)["candidate"] is None
+
+
+def test_worker_orchestrates_sign_quote_and_atomic_booking(tmp_path: Path, fixture: Any) -> None:
+    p, keys = fixture
+    path = journal(tmp_path)
+    head = append(path, GENESIS, p)
+    campaign = {"schema": shadow.POLICY, "authority": "RESEARCH_ONLY",
+                "screenshot_policy_sha256": stable_hash(p), "frozen_ns": T,
+                "expires_ns": T+999*10**9, "max_entries": 1,
+                "max_total_debit_microusd": 250_000_000, "max_total_contracts": 2}
+    head = append(path, head, campaign)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data))+kind+data+struct.pack(">I", zlib.crc32(kind+data))
+
+    raw = b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR", struct.pack(">IIBBBBB", 1000, 100, 8, 2, 0, 0, 0))
+    raw += chunk(b"IDAT", zlib.compress((b"\x00"+b"\xff"*3000)*100))+chunk(b"IEND", b"")
+    e = evidence(p, keys)
+    source = e["source"]["payload"]
+    source["image_sha256"] = hashlib.sha256(raw).hexdigest()
+    source_envelope = signed(keys, "SOURCE", source)
+    recognition = {k: v for k, v in e["recognition"]["payload"].items()
+                   if k not in ("source_sha256", "completed_ns")}
+    recognition["image_sha256"] = source["image_sha256"]
+    quote = e["quote"]["payload"]
+    quote["source_sha256"] = stable_hash(source)
+    quote["event_ns"], quote["known_ns"] = T+7, T+8
+    clocks = iter([T+5, T+6, T+7, T+9])
+    calls = []
+
+    def provider(contract: str, source_pin: str, policy_pin: str) -> dict[str, Any]:
+        calls.append((contract, source_pin, policy_pin))
+        assert contract == quote["contract_key"] and source_pin == quote["source_sha256"]
+        return signed(keys, "QUOTE", quote)
+
+    result, next_head = worker.process(
+        path, head, raw, source_envelope, recognize=lambda _: recognition,
+        sign_ocr=lambda payload: signed(keys, "OCR", payload)["signature"],
+        quote_provider=provider, clock_ns=lambda: next(clocks))
+    assert result["status"] == "HYPOTHETICAL_ENTRY_BOOKED" and len(calls) == 1
+    with pytest.raises(ValueError, match="replay"):
+        worker.process(path, next_head, raw, source_envelope,
+                       recognize=lambda _: pytest.fail("replay reached OCR"),
+                       sign_ocr=lambda _: pytest.fail("replay reached signer"),
+                       quote_provider=provider, clock_ns=lambda: T+10)
