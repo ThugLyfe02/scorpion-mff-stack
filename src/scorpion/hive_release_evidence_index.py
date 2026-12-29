@@ -11,6 +11,7 @@ from typing import cast
 from . import hive_benchmark_review as benchmark
 from . import hive_cross_order_modelcheck as cross_order
 from . import hive_lifecycle_modelcheck as lifecycle
+from . import hive_portfolio_conservation as portfolio
 from . import hive_reliability_review as reliability
 from . import hive_witness_archive as witness
 from .hive_fastlane_bundle import canonical, digest, read_report, verify
@@ -23,6 +24,7 @@ RELIABILITY = "hive-reliability-review.json"
 LIFECYCLE = "hive-lifecycle-modelcheck.json"
 CROSS_ORDER = "hive-cross-order-modelcheck.json"
 WITNESS = "hive-witness-archive-review.json"
+PORTFOLIO = "hive-portfolio-conservation.json"
 
 
 def _same(actual: dict[str, object], expected: dict[str, object], name: str) -> str:
@@ -71,6 +73,11 @@ def build(
         raise ValueError("synthetic witness qualification failed")
     hashes[WITNESS] = _same(read_report(directory / WITNESS), fresh_witness, WITNESS)
 
+    fresh_portfolio = portfolio.synthetic_review()
+    if fresh_portfolio["failed"] != 0:
+        raise ValueError("fresh portfolio conservation failed")
+    hashes[PORTFOLIO] = _same(read_report(directory / PORTFOLIO), fresh_portfolio, PORTFOLIO)
+
     archived: dict[str, object] = {"status": "NOT_SUPPLIED"}
     if archive is not None and archive_head is not None:
         result = witness.qualify(archive, archive_head)
@@ -83,12 +90,14 @@ def build(
             "historical_failure_verified": False,
         }
     body = {
-        "schema": "hive-release-evidence-index-v1",
+        "schema": "hive-release-evidence-index-v2",
         "authority": "SYNTHETIC_REVIEW_ONLY", "external_readiness": "NOT_TESTED",
         "revision_claim": revision,
         "result": "COMPLETE_SYNTHETIC_REVIEW",
         "report_count": len(hashes), "report_sha256": hashes,
         "single_order_cases": single["total"], "cross_order_cases": cross["total"],
+        "portfolio_valid_interleavings": fresh_portfolio["valid_interleavings"],
+        "portfolio_snapshot_mutations": fresh_portfolio["snapshot_mutations"],
         "benchmark_disposition": fresh_benchmark["disposition"],
         "measurement_origin_verified": False,
         "private_regression_archive": archived,
