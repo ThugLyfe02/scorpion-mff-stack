@@ -170,7 +170,7 @@ def _upper_tail(values: list[Fraction], mass_ppm: int) -> Fraction:
     outstanding = mass
     loss = Fraction()
     for value in sorted(values, reverse=True):
-        used = min(outstanding, 1)
+        used = min(outstanding, Fraction(1))
         loss += used*value
         outstanding -= used
         if not outstanding:
