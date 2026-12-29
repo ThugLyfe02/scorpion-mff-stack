@@ -46,7 +46,8 @@ jobs:
             test_hive_reliability_review \
             test_hive_lifecycle_modelcheck \
             test_hive_cross_order_modelcheck \
-            test_hive_witness_archive 2>&1 | tee hive-fastlane-tests.log
+            test_hive_witness_archive \
+            test_hive_release_evidence_index 2>&1 | tee hive-fastlane-tests.log
       - name: Generate deterministic synthetic evidence
         if: always()
         run: python -m scorpion.hive_qualification > hive-fastlane-report.json
@@ -99,6 +100,13 @@ jobs:
       - name: Rehearse durable synthetic failure witness archive
         if: always()
         run: python -m scorpion.hive_witness_archive synthetic > hive-witness-archive-review.json
+      - name: Independently consolidate the complete release evidence index
+        if: always()
+        env:
+          REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python -m scorpion.hive_release_evidence_index --directory . \
+            --revision "$REVIEW_REVISION" > hive-release-evidence-index.json
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -118,5 +126,6 @@ jobs:
             hive-lifecycle-modelcheck.json
             hive-cross-order-modelcheck.json
             hive-witness-archive-review.json
+            hive-release-evidence-index.json
           if-no-files-found: warn
           retention-days: 30
