@@ -24,10 +24,13 @@ from . import institutional_execution_regret as regret
 from . import institutional_execution_transfer as transfer
 from . import institutional_integrity as integrity
 from . import institutional_learning_rules as learning_rules
+from . import institutional_margin_calibration as margin_calibration
 from . import institutional_model_audit as audit
 from . import institutional_regime_qualification as regime
 from . import institutional_research_portfolio as portfolio
 from . import institutional_transfer_passport as passport
+from . import screenshot_shadow_campaign as screen_shadow
+from . import screenshot_trade_intelligence as screenshot
 from .execution_meta_labels import _fields, _unique_json
 from .institutional_benchmark import PLAN_SCHEMA, REPORT_SCHEMA, validate_plan, verify_result
 from .institutional_evidence_atlas import HORIZONS
@@ -54,6 +57,16 @@ def initialize(path: Path) -> None:
 class Registry:
     def __init__(self) -> None:
         self.portfolio = portfolio.Portfolio()
+        self.screenshot_shadow_policy: dict[str, Any] | None = None
+        self.screenshot_shadow_bookings: dict[str, dict[str, Any]] = {}
+        self.screenshot_policy: dict[str, Any] | None = None
+        self.screenshot_results: dict[str, dict[str, Any]] = {}
+        self.screenshot_images: set[str] = set()
+        self.screenshot_messages: set[str] = set()
+        self.screenshot_quotes: set[str] = set()
+        self.screenshot_contracts: dict[str, int] = {}
+        self.margin_predictions: dict[str, dict[str, Any]] = {}
+        self.broker_evidence_positions: dict[str, dict[str, Any]] = {}
         self.broker_challenges: dict[str, dict[str, Any]] = {}
         self.broker_evidence: dict[str, dict[str, Any]] = {}
         self.broker_nonces: set[str] = set()
@@ -138,7 +151,51 @@ class Registry:
 
     def consume(self, payload: dict[str, Any]) -> None:
         schema = payload.get("schema")
-        if schema == broker_authority.CHALLENGE:
+        if schema == margin_calibration.PLAN:
+            clock = margin_calibration.register(payload, self)
+            self.margin_predictions[payload["challenge_sha256"]] = payload
+        elif schema == screen_shadow.AUTO:
+            shadow_result = screen_shadow.auto(payload, self)
+            clock = shadow_result["as_of_ns"]
+        elif schema == screen_shadow.POLICY:
+            clock = screen_shadow.register(payload, self)
+            self.screenshot_shadow_policy = payload
+        elif schema == screen_shadow.BOOK:
+            shadow_result = screen_shadow.book(payload, self)
+            clock = shadow_result["as_of_ns"]
+            self.screenshot_shadow_bookings[shadow_result["evidence_sha256"]] = shadow_result
+        elif schema == screenshot.POLICY:
+            if self.screenshot_policy is not None:
+                raise ValueError("screenshot policy immutable")
+            clock = screenshot.validate_policy(payload)
+            self.screenshot_policy = payload
+        elif schema == screenshot.ENTRY:
+            if self.screenshot_policy is None:
+                raise ValueError("screenshot policy not registered")
+            report = screenshot.evaluate(self.screenshot_policy, payload)
+            clock = report["as_of_ns"]
+            image = report["image_sha256"]
+            message = report["message_id"]
+            quote = report["quote_id_sha256"]
+            if (image in self.screenshot_images or message in self.screenshot_messages
+                    or quote in self.screenshot_quotes):
+                raise ValueError("screenshot image, message or quote already consumed")
+            isolated = integrity.blocked(self)
+            if any(report[k] in isolated for k in ("image_sha256", "source_sha256",
+                                                   "recognition_sha256", "quote_id_sha256")):
+                raise ValueError("screenshot evidence quarantined")
+            contract = report["contract_key"]
+            if report["candidate"] is not None:
+                prior = self.screenshot_contracts.get(contract)
+                if prior is not None and clock-prior < self.screenshot_policy["repeat_cooldown_ns"]:
+                    raise ValueError("screenshot semantic repeat cooldown")
+                self.screenshot_contracts[contract] = clock
+            self.screenshot_images.add(image)
+            self.screenshot_messages.add(message)
+            if quote is not None:
+                self.screenshot_quotes.add(quote)
+            self.screenshot_results[report["report_sha256"]] = report
+        elif schema == broker_authority.CHALLENGE:
             _fields(payload, {"schema", "authority", "challenge"})
             challenge = payload["challenge"]
             clock = broker_authority.validate_challenge(challenge)
@@ -164,6 +221,7 @@ class Registry:
                 raise ValueError("broker source reuse")
             self.broker_snapshot_sources |= sources
             self.broker_evidence[pin] = broker_authority.admitted(report)
+            self.broker_evidence_positions[pin] = manifest["solvency"]["broker_snapshot"]["payload"]
         elif schema == integrity.POLICY:
             if self.contamination_policy is not None:
                 raise ValueError("quarantine policy immutable")
@@ -591,6 +649,7 @@ def verify(path: Path, expected: str) -> dict[str, Any]:
             "broker_challenges": len(registry.broker_challenges),
             "broker_evidence": len(registry.broker_evidence),
             "contamination_incidents": len(registry.contamination_incidents),
+            "screenshot_evidence": len(registry.screenshot_results),
             "source_authenticity_verified": False, "authorizes_orders": False}
 
 

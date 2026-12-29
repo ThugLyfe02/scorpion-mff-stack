@@ -16,16 +16,21 @@ from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
 from . import institutional_execution_regret as regret
 from . import institutional_execution_transfer as transfer
+from . import institutional_failure_memory as failure_memory
 from . import institutional_integrity as integrity
 from . import institutional_learning_rules as learning_rules
+from . import institutional_margin_calibration as margin_calibration
 from . import institutional_model_audit as audit
 from . import institutional_portfolio_stress as stress
 from . import institutional_regime_qualification as regime
 from . import institutional_research_allocation as allocation
 from . import institutional_research_frontier as frontier
 from . import institutional_research_portfolio as portfolio
+from . import institutional_revocation_delivery as revocation
 from . import institutional_solvency_twin as solvency
 from . import institutional_transfer_passport as passport
+from . import screenshot_shadow_campaign as screen_shadow
+from . import screenshot_trade_intelligence as screenshot
 from .execution_meta_labels import _fields
 from .institutional_asset_catalog import (
     catalog,
@@ -52,6 +57,90 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
         raise ValueError("memory manifest scope")
     schema = manifest.get("schema")
     base = {"schema", "authority"}
+    if schema in (margin_calibration.PLAN, margin_calibration.REPORT):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if schema == margin_calibration.PLAN:
+            if manifest["frozen_ns"] != as_of_ns:
+                raise ValueError("margin calibration freeze clock")
+            return {"schema": "scorpion.margin-calibration-registration.v1",
+                    "authority": "RESEARCH_ONLY", "plan_sha256": stable_hash(manifest),
+                    "authorizes_orders": False}, append(path, expected, manifest)
+        _fields(manifest, base)
+        return margin_calibration.report(registry, head=expected, as_of_ns=as_of_ns), expected
+    if schema == failure_memory.INPUT:
+        _fields(manifest, base)
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        return failure_memory.report(registry, head=expected, as_of_ns=as_of_ns), expected
+    if schema in (screen_shadow.POLICY, screen_shadow.BOOK, screen_shadow.STATUS, screen_shadow.AUTO):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if schema == screen_shadow.POLICY:
+            if manifest["frozen_ns"] != as_of_ns:
+                raise ValueError("shadow campaign registration clock")
+            return {"schema": "scorpion.shadow-campaign-registration.v1",
+                    "authority": "RESEARCH_ONLY", "campaign_sha256": stable_hash(manifest),
+                    "authorizes_orders": False}, append(path, expected, manifest)
+        if schema == screen_shadow.AUTO:
+            if manifest["evidence"]["as_of_ns"] != as_of_ns:
+                raise ValueError("auto shadow clock")
+            report = screen_shadow.auto(manifest, registry)
+            return report, append(path, expected, manifest)
+        if schema == screen_shadow.BOOK:
+            if manifest["as_of_ns"] != as_of_ns:
+                raise ValueError("shadow booking clock")
+            return screen_shadow.book(manifest, registry), append(path, expected, manifest)
+        _fields(manifest, base)
+        return screen_shadow.status(registry, head=expected, as_of_ns=as_of_ns), expected
+    if schema in (revocation.PREVIEW, revocation.DELIVER):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if schema == revocation.PREVIEW:
+            _fields(manifest, base | {"receiver_policy", "receiver_pin"})
+            return revocation.preview(registry, manifest["receiver_policy"], manifest["receiver_pin"],
+                                      head=expected, as_of_ns=as_of_ns), expected
+        return revocation.deliver(registry, manifest, head=expected, as_of_ns=as_of_ns), expected
+    if schema in (screenshot.POLICY, screenshot.ENTRY, screenshot.LOOKUP):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if as_of_ns < registry.last_clock:
+            raise ValueError("screenshot clock regression")
+        if schema == screenshot.POLICY:
+            if manifest["frozen_ns"] != as_of_ns:
+                raise ValueError("screenshot registration clock")
+            head = append(path, expected, manifest)
+            return {"schema": "scorpion.screenshot-registration.v1",
+                    "authority": "RESEARCH_ONLY", "policy_sha256": stable_hash(manifest),
+                    "authorizes_orders": False}, head
+        if registry.screenshot_policy is None:
+            raise ValueError("screenshot policy absent")
+        if schema == screenshot.ENTRY:
+            if manifest["as_of_ns"] != as_of_ns:
+                raise ValueError("screenshot admission clock")
+            result = screenshot.evaluate(registry.screenshot_policy, manifest)
+            return result, append(path, expected, manifest)
+        _fields(manifest, base | {"report_sha256"})
+        pin = digest(manifest["report_sha256"])
+        row = registry.screenshot_results.get(pin)
+        if row is None:
+            raise ValueError("screenshot report not found")
+        candidate = row["candidate"]
+        blocked = integrity.blocked(registry)
+        state = ("QUARANTINED" if pin in blocked or (
+                    candidate is not None and candidate["intent_id"] in blocked)
+                 else "ABSTAIN" if candidate is None
+                 else "EXPIRED" if as_of_ns >= candidate["expires_ns"] else "REVIEW_ONLY")
+        view = {"schema": "scorpion.screenshot-lookup.v1", "authority": "RESEARCH_ONLY",
+                "journal_head": expected, "as_of_ns": as_of_ns, "evidence_sha256": pin,
+                "status": state, "candidate": candidate if state == "REVIEW_ONLY" else None,
+                "authorizes_orders": False, "authorizes_live_trading": False}
+        return {**view, "report_sha256": stable_hash(view)}, expected
     if schema == broker_authority.CHALLENGE:
         if manifest["challenge"]["frozen_ns"] != as_of_ns:
             raise ValueError("broker challenge freeze mismatch")

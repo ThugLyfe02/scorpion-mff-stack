@@ -110,6 +110,23 @@ def dependencies(registry: Registry) -> dict[str, set[str]]:
             link(parent, pin)
             if parent in registry.audit_results:
                 link(registry.audit_results[parent]["report_sha256"], pin)
+    for pin, result in registry.screenshot_results.items():
+        for field in ("image_sha256", "source_sha256", "recognition_sha256", "quote_id_sha256",
+                      "policy_sha256"):
+            if result[field] is not None:
+                link(result[field], pin)
+        candidate = result["candidate"]
+        if candidate is not None:
+            link(pin, candidate["intent_id"])
+    if registry.screenshot_shadow_policy is not None:
+        policy = registry.screenshot_shadow_policy
+        link(policy["screenshot_policy_sha256"], stable_hash(policy))
+    for pin, booking in registry.screenshot_shadow_bookings.items():
+        link(pin, booking["report_sha256"])
+        link(booking["campaign_sha256"], booking["report_sha256"])
+        link(booking["intent_id"], booking["report_sha256"])
+    for pin, plan in registry.margin_predictions.items():
+        link(pin, stable_hash(plan))
     for pin, report in registry.broker_evidence.items():
         for source in report["source_sha256"]:
             link(source, pin)
