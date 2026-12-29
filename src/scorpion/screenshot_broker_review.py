@@ -1,0 +1,149 @@
+"""Exact screenshot-to-broker review handoff, read-only by construction.
+
+The existing independent options dispatcher owns all execution authority.
+This module does not write its ledger, approve a permit, or submit an order.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import time
+from collections.abc import Callable
+from contextlib import closing
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from . import institutional_integrity as integrity
+from .config import MARKET_TZ
+from .institutional_asset_journal import _scan
+from .institutional_filings import MAX_NS
+from .market_asset_memory import _connect
+from .market_intelligence_assets import digest, integer
+from .options_paper_ledger import Intent, validate_symbol
+from .options_paper_probe import OptionsPaperProbe
+from .paper_artifact_io import publish_private_artifact
+from .provenance import canonical_json, stable_hash
+from .screenshot_trade_intelligence import _timestamp
+
+SCALE = 10**6
+
+
+def occ(contract_key: str) -> str:
+    parts = contract_key.split("|")
+    if len(parts) != 4:
+        raise ValueError("invalid screenshot contract key")
+    root, side, strike_text, expiry_text = parts
+    if (not re.fullmatch(r"[A-Z]{1,6}", root) or side not in ("CALL", "PUT")
+            or not re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,3})?", strike_text)
+            or not re.fullmatch(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", expiry_text)):
+        raise ValueError("unsupported standard option")
+    expiry = date.fromisoformat(expiry_text)
+    strike = int(Decimal(strike_text)*1000)
+    if not 0 < strike <= 99_999_999:
+        raise ValueError("OCC strike bound")
+    return validate_symbol(f"{root}{expiry:%y%m%d}{side[0]}{strike:08d}")
+
+
+def prepare_review(
+    path: Path, expected_head: str, evidence_sha256: str, *, probe: OptionsPaperProbe,
+    pinned_account: str, max_fee_cents_per_contract: int,
+    clock_ns: Callable[[], int] = time.time_ns,
+) -> dict[str, Any]:
+    """Resolve a committed, fresh external screenshot to exact broker economics.
+
+    Independently re-read account and deliverable metadata. The external head
+    lease must be checked again by any downstream operator; this report is
+    deliberately not a permit, and nothing in this module reserves money.
+    """
+    digest(expected_head)
+    pin = digest(evidence_sha256)
+    fee = integer(max_fee_cents_per_contract, 0, 1000)
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN")
+        _, _, registry = _scan(db, expected_head)
+    start = integer(clock_ns(), registry.last_clock, MAX_NS)
+    policy = registry.screenshot_policy
+    row = registry.screenshot_results.get(pin)
+    if (policy is None or policy["data_class"] != "DECLARED_EXTERNAL_PAPER"
+            or row is None or row["candidate"] is None):
+        raise ValueError("external screenshot candidate required")
+    candidate = row["candidate"]
+    blocked = integrity.blocked(registry)
+    if pin in blocked or candidate["intent_id"] in blocked or start >= candidate["expires_ns"]:
+        raise ValueError("screenshot stale or quarantined")
+    symbol = occ(candidate["contract_key"])
+    # No rounding up through the screenshot limit; unsupported precision abstains.
+    premium, remainder = divmod(candidate["limit_microusd"], SCALE//100)
+    if remainder or premium <= 0:
+        raise ValueError("premium is not an exact cent")
+    when = _timestamp(start).astimezone(MARKET_TZ).date()
+    account = probe.account()
+    if account.account_id != pinned_account:
+        raise ValueError("broker account pin mismatch")
+    contract = probe.contract(symbol, when)
+    root, side, strike, expiry = candidate["contract_key"].split("|")
+    if (contract.symbol, contract.underlying, contract.side, contract.strike, contract.expiry) != (
+            symbol, root, side.lower(), Decimal(strike), date.fromisoformat(expiry)):
+        raise ValueError("broker contract mismatch")
+    now = integer(clock_ns(), start, MAX_NS)
+    if now >= candidate["expires_ns"]:
+        raise ValueError("screenshot expired during broker verification")
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN")
+        _scan(db, expected_head)  # fail closed if a concurrent quarantine or append won the CAS
+    equity_cents = int(account.equity*100)
+    buying_power_cents = int(account.buying_power*100)
+    initial_cap = equity_cents*2//100*30//100
+    unit_cost = premium*100+fee
+    qty = min(candidate["quantity"], initial_cap//unit_cost,
+              buying_power_cents//unit_cost, policy["max_debit_microusd"]//(unit_cost*10_000))
+    if qty <= 0:
+        raise ValueError("no bounded initial allocation")
+    # Same message generation anchor as the existing text-call entry bridge.
+    # A separate operator must bind the existing ledger and approval to this draft.
+    intent = Intent("entry-"+row["message_id"], candidate["intent_id"], "ENTRY",
+                    qty, premium, fee)
+    result = {"schema": "scorpion.screenshot-broker-review.v1", "authority": "REVIEW_ONLY",
+              "journal_head": expected_head, "evidence_sha256": pin,
+              "as_of_ns": now, "expires_ns": candidate["expires_ns"],
+              "account_sha256": stable_hash(pinned_account),
+              "account_evidence_sha256": digest(account.evidence_sha256),
+              "contract_evidence_sha256": digest(contract.evidence_sha256),
+              "symbol": symbol, "side": "BUY_TO_OPEN", "quantity": qty,
+              "limit_cents": premium, "max_fee_cents_per_contract": fee,
+              "max_debit_cents": qty*unit_cost, "call_id": intent.call_id,
+              "source_event": intent.event_id, "client_id": intent.identity,
+              "status": "REQUIRES_INDEPENDENT_REVIEW_AND_RESERVATION",
+              "portfolio_reservation_verified": False, "expected_alpha_verified": False,
+              "authorizes_orders": False, "authorizes_live_trading": False}
+    return {**result, "report_sha256": stable_hash(result)}
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--journal", type=Path, required=True)
+    parser.add_argument("--head", required=True)
+    parser.add_argument("--evidence", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--max-fee-cents", type=int, required=True)
+    args = parser.parse_args()
+    account = os.environ.get("SCORPION_OPTIONS_ALPACA_PAPER_ACCOUNT", "")
+    if not account:
+        parser.error("dedicated paper account pin required in environment")
+    try:
+        report = prepare_review(
+            args.journal, args.head, args.evidence, probe=OptionsPaperProbe(account),
+            pinned_account=account, max_fee_cents_per_contract=args.max_fee_cents,
+        )
+        publish_private_artifact(args.output, canonical_json(report).encode())
+    except (ValueError, OSError):
+        # Never emit account IDs, response bodies, credentials or image text.
+        parser.exit(1, "screenshot broker review refused; no order submitted\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

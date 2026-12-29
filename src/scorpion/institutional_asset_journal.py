@@ -29,6 +29,7 @@ from . import institutional_model_audit as audit
 from . import institutional_regime_qualification as regime
 from . import institutional_research_portfolio as portfolio
 from . import institutional_transfer_passport as passport
+from . import screenshot_replay as screen_replay
 from . import screenshot_shadow_campaign as screen_shadow
 from . import screenshot_trade_intelligence as screenshot
 from .execution_meta_labels import _fields, _unique_json
@@ -57,6 +58,8 @@ def initialize(path: Path) -> None:
 class Registry:
     def __init__(self) -> None:
         self.portfolio = portfolio.Portfolio()
+        self.screenshot_replay_policy: dict[str, Any] | None = None
+        self.screenshot_replay_results: dict[str, dict[str, Any]] = {}
         self.screenshot_shadow_policy: dict[str, Any] | None = None
         self.screenshot_shadow_bookings: dict[str, dict[str, Any]] = {}
         self.screenshot_policy: dict[str, Any] | None = None
@@ -154,6 +157,13 @@ class Registry:
         if schema == margin_calibration.PLAN:
             clock = margin_calibration.register(payload, self)
             self.margin_predictions[payload["challenge_sha256"]] = payload
+        elif schema == screen_replay.POLICY:
+            clock = screen_replay.register(payload, self)
+            self.screenshot_replay_policy = payload
+        elif schema == screen_replay.OUTCOME:
+            replay_result = screen_replay.evaluate(payload, self)
+            clock = replay_result["as_of_ns"]
+            self.screenshot_replay_results[replay_result["evidence_sha256"]] = replay_result
         elif schema == screen_shadow.AUTO:
             shadow_result = screen_shadow.auto(payload, self)
             clock = shadow_result["as_of_ns"]

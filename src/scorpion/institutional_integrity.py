@@ -118,6 +118,14 @@ def dependencies(registry: Registry) -> dict[str, set[str]]:
         candidate = result["candidate"]
         if candidate is not None:
             link(pin, candidate["intent_id"])
+    if registry.screenshot_replay_policy is not None:
+        policy = registry.screenshot_replay_policy
+        link(policy["screenshot_policy_sha256"], stable_hash(policy))
+    for pin, result in registry.screenshot_replay_results.items():
+        link(pin, result["report_sha256"])
+        link(result["policy_sha256"], result["report_sha256"])
+        for quote in result["quote_sha256"]:
+            link(quote, result["report_sha256"])
     if registry.screenshot_shadow_policy is not None:
         policy = registry.screenshot_shadow_policy
         link(policy["screenshot_policy_sha256"], stable_hash(policy))

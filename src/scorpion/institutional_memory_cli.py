@@ -29,6 +29,7 @@ from . import institutional_research_portfolio as portfolio
 from . import institutional_revocation_delivery as revocation
 from . import institutional_solvency_twin as solvency
 from . import institutional_transfer_passport as passport
+from . import screenshot_replay as screen_replay
 from . import screenshot_shadow_campaign as screen_shadow
 from . import screenshot_trade_intelligence as screenshot
 from .execution_meta_labels import _fields
@@ -75,6 +76,23 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
             db.execute("BEGIN")
             _, _, registry = _scan(db, expected)
         return failure_memory.report(registry, head=expected, as_of_ns=as_of_ns), expected
+    if schema in (screen_replay.POLICY, screen_replay.OUTCOME, screen_replay.STATUS):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if schema == screen_replay.POLICY:
+            if manifest["frozen_ns"] != as_of_ns:
+                raise ValueError("replay policy clock")
+            screen_replay.register(manifest, registry)
+            return {"schema": "scorpion.screenshot-replay-registration.v1",
+                    "authority": "RESEARCH_ONLY", "policy_sha256": stable_hash(manifest),
+                    "authorizes_orders": False}, append(path, expected, manifest)
+        if schema == screen_replay.OUTCOME:
+            if manifest["as_of_ns"] != as_of_ns:
+                raise ValueError("replay outcome clock")
+            return screen_replay.evaluate(manifest, registry), append(path, expected, manifest)
+        _fields(manifest, base)
+        return screen_replay.status(registry, head=expected, as_of_ns=as_of_ns), expected
     if schema in (screen_shadow.POLICY, screen_shadow.BOOK, screen_shadow.STATUS, screen_shadow.AUTO):
         with closing(_connect(path)) as db, db:
             db.execute("BEGIN")
