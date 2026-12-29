@@ -8,6 +8,7 @@ from typing import Any
 
 from . import institutional_capture_epoch as epoch
 from . import institutional_encrypted_backup as backup
+from . import institutional_recovery_campaign as recovery
 from .execution_meta_labels import _fields
 from .institutional_capture_checkpoint import _private_directory
 from .institutional_capture_spool import _object
@@ -69,6 +70,19 @@ def execute(manifest: dict[str, Any], as_of_ns: int) -> dict[str, Any]:
                               Path(manifest["key_file"]), expected_backup=manifest["expected_backup"],
                               expected_seal=manifest["expected_seal"],
                               witness_key=manifest["witness_key"], as_of_ns=as_of_ns)
+    if schema == "scorpion.recovery-campaign-drill-input.v1":
+        _fields(manifest, base | {"plan", "expected_plan", "issuer_key", "case_sha256",
+                                  "archive", "destination", "key_file", "policy", "recovery_host"})
+        return recovery.run(manifest["plan"], manifest["expected_plan"], manifest["issuer_key"],
+                            manifest["case_sha256"], archive=Path(manifest["archive"]),
+                            destination=Path(manifest["destination"]),
+                            key_file=Path(manifest["key_file"]), policy=manifest["policy"],
+                            recovery_host=manifest["recovery_host"])
+    if schema == "scorpion.recovery-campaign-evaluate-input.v1":
+        _fields(manifest, base | {"plan", "expected_plan", "issuer_key", "observations"})
+        return recovery.evaluate(manifest["plan"], manifest["expected_plan"],
+                                 manifest["issuer_key"], manifest["observations"],
+                                 as_of_ns=as_of_ns)
     if schema == "scorpion.capture-epoch-chain-input.v1":
         _fields(manifest, base | {"archives", "expected_tip", "witness_key"})
         rows = manifest["archives"]
