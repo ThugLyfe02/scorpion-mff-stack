@@ -47,6 +47,7 @@ jobs:
             test_hive_lifecycle_modelcheck \
             test_hive_cross_order_modelcheck \
             test_hive_witness_archive \
+            test_hive_portfolio_conservation \
             test_hive_release_evidence_index 2>&1 | tee hive-fastlane-tests.log
       - name: Generate deterministic synthetic evidence
         if: always()
@@ -100,6 +101,9 @@ jobs:
       - name: Rehearse durable synthetic failure witness archive
         if: always()
         run: python -m scorpion.hive_witness_archive synthetic > hive-witness-archive-review.json
+      - name: Generate exact synthetic portfolio conservation review
+        if: always()
+        run: python -m scorpion.hive_portfolio_conservation > hive-portfolio-conservation.json
       - name: Independently consolidate the complete release evidence index
         if: always()
         env:
@@ -126,6 +130,7 @@ jobs:
             hive-lifecycle-modelcheck.json
             hive-cross-order-modelcheck.json
             hive-witness-archive-review.json
+            hive-portfolio-conservation.json
             hive-release-evidence-index.json
           if-no-files-found: warn
           retention-days: 30
