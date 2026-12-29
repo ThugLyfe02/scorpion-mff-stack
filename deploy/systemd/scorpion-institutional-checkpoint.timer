@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll independently authorized Scorpion capture transitions
+Conflicts=scorpion-institutional-capture.timer
+
+[Timer]
+OnBootSec=60s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

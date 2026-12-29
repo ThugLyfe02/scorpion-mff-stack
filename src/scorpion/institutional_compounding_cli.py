@@ -13,6 +13,7 @@ from typing import Any
 from .execution_meta_labels import _fields
 from .institutional_alpha_surveillance import assess
 from .institutional_asset_journal import append
+from .institutional_capture_checkpoint import propose
 from .institutional_capture_health import inspect
 from .institutional_capture_research import atlas, twin
 from .institutional_capture_spool import _object
@@ -25,7 +26,7 @@ from .institutional_research_velocity import measure
 from .institutional_twin_calibration import CaptureSource, calibrate
 from .market_intelligence_assets import digest
 from .paper_artifact_io import publish_private_artifact
-from .provenance import canonical_json
+from .provenance import canonical_json, stable_hash
 
 
 def _source(row: dict[str, Any]) -> CaptureSource:
@@ -50,6 +51,17 @@ def execute(manifest: dict[str, Any], as_of_ns: int) -> dict[str, Any]:
                      as_of_ns=as_of_ns, windows=tuple(Window(**r) for r in rows),
                      venue_map=manifest["venue_map"], quote_age_ns=manifest["quote_age_ns"],
                      report_delay_ns=manifest["report_delay_ns"])
+    if schema == "scorpion.capture-checkpoint-preview-input.v1":
+        _fields(manifest, base | {"capture", "spool", "segments", "expires_ns"})
+        source = _source(manifest["capture"])
+        payload = propose(source.journal, Path(manifest["spool"]), source.policy,
+                          source.policy_pin, prior_head=source.external_head,
+                          issued_ns=as_of_ns, expires_ns=manifest["expires_ns"],
+                          segments=manifest["segments"])
+        preview = {"schema": "scorpion.capture-checkpoint-preview.v1",
+                   "authority": "RESEARCH_ONLY", "authorization_payload": payload,
+                   "witness_signature_present": False, "authorizes_orders": False}
+        return {**preview, "report_sha256": stable_hash(preview)}
     if schema == "scorpion.capture-health-input.v1":
         _fields(manifest, base | {"capture", "health_policy", "health_pin"})
         source = _source(manifest["capture"])
