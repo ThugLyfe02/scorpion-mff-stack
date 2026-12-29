@@ -41,7 +41,9 @@ jobs:
             test_hive_research_review \
             test_hive_path_risk \
             test_hive_fastlane_bundle \
-            test_hive_matched_benchmark 2>&1 | tee hive-fastlane-tests.log
+            test_hive_matched_benchmark \
+            test_hive_benchmark_review \
+            test_hive_reliability_review 2>&1 | tee hive-fastlane-tests.log
       - name: Generate deterministic synthetic evidence
         if: always()
         run: python -m scorpion.hive_qualification > hive-fastlane-report.json
@@ -77,6 +79,14 @@ jobs:
         run: |
           python -m scorpion.hive_matched_benchmark --baseline .hive-baseline \
             --candidate . --revision "$REVIEW_REVISION" > hive-matched-benchmark.json
+      - name: Independently recompute paired benchmark summary
+        env:
+          REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python -m scorpion.hive_benchmark_review --report hive-matched-benchmark.json \
+            --revision "$REVIEW_REVISION" > hive-benchmark-review.json
+      - name: Generate synthetic missing-observation reliability review
+        run: python -m scorpion.hive_reliability_review > hive-reliability-review.json
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -91,5 +101,7 @@ jobs:
             hive-path-risk.json
             hive-bundle.json
             hive-matched-benchmark.json
+            hive-benchmark-review.json
+            hive-reliability-review.json
           if-no-files-found: warn
           retention-days: 30
