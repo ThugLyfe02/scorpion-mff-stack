@@ -15,6 +15,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from . import institutional_capital_qualification as capital
 from . import institutional_decay_atlas as decay
 from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
@@ -84,6 +85,11 @@ class Registry:
         self.regret_plans: dict[str, dict[str, Any]] = {}
         self.regret_results: dict[str, dict[str, Any]] = {}
         self.regret_parent_pins: set[str] = set()
+        self.regret_entries: dict[str, dict[str, Any]] = {}
+        self.capital_policies: dict[str, dict[str, Any]] = {}
+        self.capital_results: dict[str, dict[str, Any]] = {}
+        self.capital_witnesses: dict[tuple[str, str], dict[str, Any]] = {}
+        self.capital_parent_pins: set[str] = set()
         self.execution_clients: set[str] = set()
         self.execution_brokers: set[str] = set()
         self.execution_sources: set[str] = set()
@@ -322,7 +328,28 @@ class Registry:
                 raise ValueError("regret requires finalized execution memory")
             self.regret_results[pin] = regret.verify(
                 payload, regret_plan, self.execution_plans[parent_pin], parent_entry)
+            self.regret_entries[pin] = payload
             clock = payload["review"]["reviewed_ns"]
+        elif schema == capital.POLICY:
+            clock, parent_pins = capital.register(payload, self)
+            pin = stable_hash(payload)
+            if pin in self.capital_policies:
+                raise ValueError("capital policy already registered")
+            self.capital_policies[pin] = payload
+            self.capital_parent_pins.update(parent_pins)
+        elif schema == capital.REPLAY:
+            policy_pin, replay_pin, clock = capital.verify_witness(payload, self)
+            self.capital_witnesses[(policy_pin, replay_pin)] = payload
+        elif schema == capital.RESULT:
+            policy_pin = digest(payload["policy_sha256"])
+            capital_policy = self.capital_policies.get(policy_pin)
+            if capital_policy is None or policy_pin in self.capital_results:
+                raise ValueError("capital policy unregistered or finalized")
+            clock = payload["as_of_ns"]
+            if canonical_json(capital.assess(capital_policy, self, as_of_ns=clock)) != canonical_json(
+                    payload):
+                raise ValueError("capital result replay differs")
+            self.capital_results[policy_pin] = payload
         elif schema == PLAN_SCHEMA:
             cases, _ = validate_plan(payload)
             campaign = payload["campaign"]
@@ -471,6 +498,9 @@ def verify(path: Path, expected: str) -> dict[str, Any]:
             "execution_memory_results": len(registry.execution_results),
             "execution_regret_campaigns": len(registry.regret_plans),
             "execution_regret_results": len(registry.regret_results),
+            "capital_policies": len(registry.capital_policies),
+            "capital_replay_witnesses": len(registry.capital_witnesses),
+            "capital_results": len(registry.capital_results),
             "source_authenticity_verified": False, "authorizes_orders": False}
 
 

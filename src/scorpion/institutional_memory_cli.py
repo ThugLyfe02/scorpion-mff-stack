@@ -7,7 +7,9 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from . import institutional_capital_qualification as capital
 from . import institutional_decay_atlas as decay
+from . import institutional_economic_graph as economics
 from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
 from . import institutional_execution_regret as regret
@@ -119,6 +121,52 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
                   "report": report, "archive_review": manifest["archive_review"],
                   "archive_signature": manifest["archive_signature"]}
         return result, append(path, expected, result)
+    if schema in (capital.POLICY, capital.REPLAY_PREVIEW, capital.REPLAY_FINALIZE,
+                  capital.FINALIZE, economics.INPUT):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if as_of_ns < registry.last_clock:
+            raise ValueError("capital memory clock regression")
+        if schema == economics.INPUT:
+            _fields(manifest, base | {"model_revision_sha256", "account_pin", "data_class"})
+            return economics.graph(registry, revision=manifest["model_revision_sha256"],
+                                   account=manifest["account_pin"], data_class=manifest["data_class"],
+                                   head=expected, as_of_ns=as_of_ns), expected
+        if schema == capital.POLICY:
+            if as_of_ns != manifest["frozen_ns"]:
+                raise ValueError("capital registration requires freeze clock")
+            head = append(path, expected, manifest)
+            return {"schema": "scorpion.capital-registration.v1", "authority": "RESEARCH_ONLY",
+                    "policy_sha256": stable_hash(manifest), "authorizes_orders": False}, head
+        policy_pin = digest(manifest["policy_sha256"])
+        capital_policy = registry.capital_policies.get(policy_pin)
+        if capital_policy is None or policy_pin in registry.capital_results:
+            raise ValueError("capital policy unregistered or finalized")
+        if schema == capital.FINALIZE:
+            _fields(manifest, base | {"policy_sha256"})
+            capital_report = capital.assess(capital_policy, registry, as_of_ns=as_of_ns)
+            return capital_report, append(path, expected, capital_report)
+        required = base | {"policy_sha256", "regret_plan_sha256", "captures", "reviewed_ns"}
+        _fields(manifest, required if schema == capital.REPLAY_PREVIEW else required | {"signature"})
+        capital_sources = manifest["captures"]
+        if not isinstance(capital_sources, list) or not 1 <= len(capital_sources) <= 16:
+            raise ValueError("capital capture roster bounds")
+        capital_captures = {}
+        for row in capital_sources:
+            source = _source(row)
+            if source.policy_pin in capital_captures:
+                raise ValueError("capital duplicate capture policy")
+            capital_captures[source.policy_pin] = source
+        reviewed_ns = integer(manifest["reviewed_ns"], registry.last_clock, as_of_ns)
+        replay_pin = digest(manifest["regret_plan_sha256"])
+        receipt = capital.replay(capital_policy, replay_pin, registry, capital_captures,
+                                 reviewed_ns=reviewed_ns)
+        if schema == capital.REPLAY_PREVIEW:
+            return receipt, expected
+        witness = {"schema": capital.REPLAY, "authority": "RESEARCH_ONLY",
+                   "receipt": receipt, "signature": manifest["signature"]}
+        return receipt, append(path, expected, witness)
     if schema in (regret.PLAN, regret.PREVIEW, regret.FINALIZE):
         with closing(_connect(path)) as db, db:
             db.execute("BEGIN")
