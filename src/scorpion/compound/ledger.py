@@ -51,6 +51,7 @@ KINDS = frozenset(
         "STOCK_SOURCE_INDEX",
         "STOCK_CAPTURE",
         "STOCK_CAPTURE_CHECKPOINT",
+        "STOCK_FORWARD_CERTIFICATE",
         "RESEARCH_JOB",
         "CAMPAIGN_CASE",
         "CAMPAIGN_RESULT",

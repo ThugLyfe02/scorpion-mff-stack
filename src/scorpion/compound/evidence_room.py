@@ -19,6 +19,8 @@ from .decision_attribution import SOURCE as ATTRIBUTION_SOURCE
 from .decision_attribution import inventory as attribution_inventory
 from .execution_trials import SOURCE as TRIAL_SOURCE
 from .execution_trials import inventory as trial_inventory
+from .forward_exchange import KIND as FORWARD_KIND
+from .forward_exchange import inventory as forward_inventory
 from .ledger import GENESIS, IntegrityError, Lake, Record, canonical, digest
 from .observatory import compare_campaigns
 from .predictive_health import SOURCE as HEALTH_SOURCE
@@ -54,6 +56,7 @@ def inventory(
     attribution_records: list[Record] = []
     preservation_records: list[Record] = []
     projection_records: list[Record] = []
+    forward_records: list[Record] = []
     source_receipts: dict[str, Counter[str]] = defaultdict(Counter)
     with lake.connection() as db:
         db.execute("BEGIN")
@@ -72,6 +75,8 @@ def inventory(
             p = b["payload"]
             counts[(kind, provenance)] += 1
             days[r.ingested[:10]][provenance] += 1
+            if kind == FORWARD_KIND:
+                forward_records.append(r)
             if kind in PROJECTION_KINDS:
                 projection_records.append(r)
             if b["source"] == PREDICTION_SOURCE:
@@ -190,6 +195,7 @@ def inventory(
         "capital_preservation": preservation_inventory(
             prediction_records, attribution_records, health_records, preservation_records
         ),
+        "forward_knowledge_imports": forward_inventory(forward_records),
         "stock_review_projections": projections(projection_records),
         "historical_stock_capture_sessions": [
             {

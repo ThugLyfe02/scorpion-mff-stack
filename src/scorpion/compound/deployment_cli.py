@@ -19,6 +19,7 @@ from .decision_attribution import run_due as run_decision_attribution
 from .deployment import file_hash, publish_bundle, read_health, run_campaign_service, verify_bundle
 from .evidence_room import publish_inventory
 from .execution_trials import run_due as run_execution_trials
+from .forward_exchange import consume_forward
 from .ledger import Lake, digest
 from .live_quotes import QuoteFeedPolicy, run_databento
 from .predictive_health import run_due as run_predictive_health
@@ -167,6 +168,7 @@ def main() -> int:
     spool.add_argument("--iterations", type=int, default=1)
     spool.add_argument("--interval", type=float, default=30)
     spool.add_argument("--capture-receipts", action="store_true")
+    spool.add_argument("--forward-certificates", action="store_true")
     args = parser.parse_args()
     result: dict[str, Any]
     if args.command == "code-fingerprint":
@@ -247,6 +249,11 @@ def main() -> int:
             if args.capture_receipts:
                 print(
                     json.dumps(consume_captures(lake, args.spool, stream=args.stream, key=key)),
+                    flush=True,
+                )
+            if args.forward_certificates:
+                print(
+                    json.dumps(consume_forward(lake, args.spool, stream=args.stream, key=key)),
                     flush=True,
                 )
             count += 1
