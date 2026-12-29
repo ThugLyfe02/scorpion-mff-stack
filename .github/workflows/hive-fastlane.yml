@@ -48,6 +48,7 @@ jobs:
             test_hive_cross_order_modelcheck \
             test_hive_witness_archive \
             test_hive_portfolio_conservation \
+            test_hive_release_capsule \
             test_hive_release_evidence_index 2>&1 | tee hive-fastlane-tests.log
       - name: Generate deterministic synthetic evidence
         if: always()
@@ -111,6 +112,27 @@ jobs:
         run: |
           python -m scorpion.hive_release_evidence_index --directory . \
             --revision "$REVIEW_REVISION" > hive-release-evidence-index.json
+      - name: Seal and independently replay synthetic release capsule
+        env:
+          REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          INDEX_PIN=$(python -c 'import json; print(json.load(open("hive-release-evidence-index.json"))["index_sha256"])')
+          python -m scorpion.hive_release_capsule seal --directory . --revision "$REVIEW_REVISION" \
+            --index-pin "$INDEX_PIN" > hive-release-capsule.json
+          CAPSULE_PIN=$(python -c 'import json; from scorpion.hive_fastlane_bundle import digest; print(digest(json.load(open("hive-release-capsule.json"))))')
+          python -m scorpion.hive_release_capsule verify --capsule hive-release-capsule.json \
+            --capsule-pin "$CAPSULE_PIN" > hive-release-capsule-replay.json
+          mkdir -p .hive-capsule-history
+          cp hive-release-capsule.json ".hive-capsule-history/$CAPSULE_PIN.json"
+          python -m scorpion.hive_release_capsule empty > .hive-capsule-history/genesis.json
+          GENESIS=$(python -c 'from scorpion.hive_release_capsule import GENESIS; print(GENESIS)')
+          python -m scorpion.hive_release_capsule append \
+            --history .hive-capsule-history/genesis.json --head "$GENESIS" \
+            --capsule hive-release-capsule.json --capsule-pin "$CAPSULE_PIN" > hive-release-history.json
+          HEAD_PIN=$(python -c 'import json; print(json.load(open("hive-release-history.json"))["head"])')
+          python -m scorpion.hive_release_capsule audit --history hive-release-history.json \
+            --head "$HEAD_PIN" --directory .hive-capsule-history > hive-release-history-audit.json
       - name: Preserve diagnostic evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -132,5 +154,9 @@ jobs:
             hive-witness-archive-review.json
             hive-portfolio-conservation.json
             hive-release-evidence-index.json
+            hive-release-capsule.json
+            hive-release-capsule-replay.json
+            hive-release-history.json
+            hive-release-history-audit.json
           if-no-files-found: warn
           retention-days: 30
