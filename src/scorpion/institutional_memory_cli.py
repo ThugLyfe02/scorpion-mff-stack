@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from . import institutional_decay_atlas as decay
 from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
 from . import institutional_learning_rules as learning_rules
@@ -117,6 +118,25 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
                   "report": report, "archive_review": manifest["archive_review"],
                   "archive_signature": manifest["archive_signature"]}
         return result, append(path, expected, result)
+    if schema in (decay.POLICY, decay.INPUT):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if as_of_ns < registry.last_clock:
+            raise ValueError("decay memory clock regression")
+        if schema == decay.POLICY:
+            if as_of_ns != manifest["frozen_ns"]:
+                raise ValueError("decay registration requires freeze clock")
+            head = append(path, expected, manifest)
+            return {"schema": "scorpion.ensemble-decay-registration.v1",
+                    "authority": "RESEARCH_ONLY", "policy_sha256": stable_hash(manifest),
+                    "authorizes_orders": False}, head
+        _fields(manifest, base | {"policy_sha256"})
+        decay_policy = registry.decay_policies.get(digest(manifest["policy_sha256"]))
+        if decay_policy is None:
+            raise ValueError("decay policy not registered")
+        return decay.assess(decay_policy, registry.ensemble_plans,
+                            registry.ensemble_results, head=expected, as_of_ns=as_of_ns), expected
     if schema in (ensemble.PLAN, ensemble.FINALIZE_INPUT, ensemble.HISTORY_INPUT):
         with closing(_connect(path)) as db, db:
             db.execute("BEGIN")

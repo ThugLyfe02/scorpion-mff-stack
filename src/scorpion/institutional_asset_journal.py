@@ -15,6 +15,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from . import institutional_decay_atlas as decay
 from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
 from . import institutional_learning_rules as learning_rules
@@ -74,6 +75,8 @@ class Registry:
         self.ensemble_groups: dict[str, set[str]] = {}
         self.ensemble_latest: dict[str, str] = {}
         self._resolving_ensemble = False
+        self.decay_policies: dict[str, dict[str, Any]] = {}
+        self.decay_claim_windows: dict[str, tuple[int, int]] = {}
         self.execution_plans: dict[str, dict[str, Any]] = {}
         self.execution_results: dict[str, dict[str, Any]] = {}
         self.execution_clients: set[str] = set()
@@ -180,11 +183,25 @@ class Registry:
             finally:
                 self._resolving_audit = False
             self.audit_results[pin] = payload
+        elif schema == decay.POLICY:
+            claim, clock, monitor_end = decay.register(payload, self.ensemble_plans,
+                                                        self.ensemble_results)
+            previous_window = self.decay_claim_windows.get(claim)
+            if previous_window is not None and clock < previous_window[1]:
+                raise ValueError("decay surveillance already active")
+            pin = stable_hash(payload)
+            if pin in self.decay_policies:
+                raise ValueError("decay policy already registered")
+            self.decay_claim_windows[claim] = (clock, monitor_end)
+            self.decay_policies[pin] = payload
         elif schema == ensemble.PLAN:
             claim, ensemble_cases, _ = ensemble.validate(payload)
             benchmark = payload["benchmark"]
             clock = benchmark["declared_freeze_ns"]
             pin = stable_hash(payload)
+            latest_window = self.decay_claim_windows.get(claim)
+            if latest_window is not None and clock <= latest_window[0]:
+                raise ValueError("ensemble freeze must follow decay policy")
             groups = {c.leakage_group for c in ensemble_cases}
             previous_groups = self.ensemble_groups.get(claim, set())
             if pin in self.ensemble_plans or groups & previous_groups:
