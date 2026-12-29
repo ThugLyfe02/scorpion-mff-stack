@@ -9,6 +9,7 @@ from typing import Any
 
 from . import institutional_execution_memory as execution_memory
 from . import institutional_learning_rules as learning_rules
+from . import institutional_research_allocation as allocation
 from . import institutional_research_portfolio as portfolio
 from .execution_meta_labels import _fields
 from .institutional_asset_catalog import (
@@ -35,6 +36,11 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
         raise ValueError("memory manifest scope")
     schema = manifest.get("schema")
     base = {"schema", "authority"}
+    if schema == allocation.INPUT:
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        return allocation.advise(registry, manifest, head=expected, as_of_ns=as_of_ns), expected
     if schema in (portfolio.POLICY, portfolio.RESERVE, portfolio.SETTLE):
         if schema == portfolio.POLICY:
             clock = manifest["frozen_ns"]

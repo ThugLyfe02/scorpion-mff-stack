@@ -18,6 +18,8 @@ from .institutional_capture_research import atlas, twin
 from .institutional_capture_spool import _object
 from .institutional_evidence_atlas import Window
 from .institutional_evidence_vault import _read
+from .institutional_execution_stress import INPUT as STRESS_INPUT
+from .institutional_execution_stress import stress
 from .institutional_execution_twin import Scenario
 from .institutional_research_velocity import measure
 from .institutional_twin_calibration import CaptureSource, calibrate
@@ -54,6 +56,9 @@ def execute(manifest: dict[str, Any], as_of_ns: int) -> dict[str, Any]:
         return inspect(source.journal, source.policy, source.policy_pin, source.external_head,
                        health_policy=manifest["health_policy"], health_pin=manifest["health_pin"],
                        as_of_ns=as_of_ns)
+    if schema == STRESS_INPUT:
+        _fields(manifest, base | {"capture", "plan"})
+        return stress(_source(manifest["capture"]), manifest["plan"], as_of_ns=as_of_ns)
     if schema == "scorpion.capture-twin-input.v1":
         _fields(manifest, base | {"capture", "scenario"})
         source = _source(manifest["capture"])
