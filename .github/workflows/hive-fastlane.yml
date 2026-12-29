@@ -49,6 +49,7 @@ jobs:
             test_hive_witness_archive \
             test_hive_portfolio_conservation \
             test_hive_release_capsule \
+            test_hive_fill_truth \
             test_hive_release_evidence_index 2>&1 | tee hive-fastlane-tests.log
       - name: Generate deterministic synthetic evidence
         if: always()
@@ -105,6 +106,9 @@ jobs:
       - name: Generate exact synthetic portfolio conservation review
         if: always()
         run: python -m scorpion.hive_portfolio_conservation > hive-portfolio-conservation.json
+      - name: Reconcile synthetic frozen-roster execution observations
+        if: always()
+        run: python -m scorpion.hive_fill_truth > hive-fill-truth.json
       - name: Independently consolidate the complete release evidence index
         if: always()
         env:
@@ -153,6 +157,7 @@ jobs:
             hive-cross-order-modelcheck.json
             hive-witness-archive-review.json
             hive-portfolio-conservation.json
+            hive-fill-truth.json
             hive-release-evidence-index.json
             hive-release-capsule.json
             hive-release-capsule-replay.json
