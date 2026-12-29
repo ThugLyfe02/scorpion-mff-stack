@@ -15,6 +15,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
 from . import institutional_learning_rules as learning_rules
 from . import institutional_model_audit as audit
@@ -67,6 +68,12 @@ class Registry:
         self.audit_campaigns: set[str] = set()
         self.audit_claims: dict[str, tuple[int, set[str]]] = {}
         self._resolving_audit = False
+        self.ensemble_plans: dict[str, dict[str, Any]] = {}
+        self.ensemble_results: dict[str, dict[str, Any]] = {}
+        self.ensemble_campaigns: set[str] = set()
+        self.ensemble_groups: dict[str, set[str]] = {}
+        self.ensemble_latest: dict[str, str] = {}
+        self._resolving_ensemble = False
         self.execution_plans: dict[str, dict[str, Any]] = {}
         self.execution_results: dict[str, dict[str, Any]] = {}
         self.execution_clients: set[str] = set()
@@ -173,6 +180,40 @@ class Registry:
             finally:
                 self._resolving_audit = False
             self.audit_results[pin] = payload
+        elif schema == ensemble.PLAN:
+            claim, ensemble_cases, _ = ensemble.validate(payload)
+            benchmark = payload["benchmark"]
+            clock = benchmark["declared_freeze_ns"]
+            pin = stable_hash(payload)
+            groups = {c.leakage_group for c in ensemble_cases}
+            previous_groups = self.ensemble_groups.get(claim, set())
+            if pin in self.ensemble_plans or groups & previous_groups:
+                raise ValueError("ensemble claim evidence reuse")
+            latest_ensemble = self.ensemble_latest.get(claim)
+            if latest_ensemble is not None:
+                ensemble_previous = self.ensemble_results.get(latest_ensemble)
+                if ensemble_previous is None or clock <= ensemble_previous["as_of_ns"]:
+                    raise ValueError("ensemble prior campaign unresolved or freeze not fresh")
+            if ensemble.parent_flags(payload, self.audit_plans, self.audit_results, as_of_ns=clock):
+                raise ValueError("ensemble parent audit absent, stale, unresolved or superseded")
+            self.consume(benchmark)
+            self.ensemble_plans[pin] = payload
+            self.ensemble_campaigns.add(benchmark["campaign"])
+            self.ensemble_groups[claim] = previous_groups | groups
+            self.ensemble_latest[claim] = pin
+        elif schema == ensemble.RESULT:
+            pin = digest(payload["ensemble_plan_sha256"])
+            ensemble_plan = self.ensemble_plans.get(pin)
+            if ensemble_plan is None or pin in self.ensemble_results:
+                raise ValueError("unregistered or finalized ensemble")
+            ensemble.recheck(payload, ensemble_plan)
+            clock = payload["as_of_ns"]
+            self._resolving_ensemble = True
+            try:
+                self.consume(payload["benchmark"])
+            finally:
+                self._resolving_ensemble = False
+            self.ensemble_results[pin] = payload
         elif schema == regime.REGISTRATION:
             pin = digest(payload["learning_plan_sha256"])
             learning_plan = self.learning_plans.get(pin)
@@ -253,6 +294,8 @@ class Registry:
         elif schema == REPORT_SCHEMA:
             verify_result(payload)
             campaign = payload["campaign"]
+            if campaign in self.ensemble_campaigns and not self._resolving_ensemble:
+                raise ValueError("ensemble campaign must finalize through wrapper")
             if campaign in self.audit_campaigns and not self._resolving_audit:
                 raise ValueError("model audit campaign must finalize through wrapper")
             if campaign in self.learning_campaigns and not self._resolving_learning:

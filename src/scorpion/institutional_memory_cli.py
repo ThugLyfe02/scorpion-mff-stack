@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from . import institutional_ensemble as ensemble
 from . import institutional_execution_memory as execution_memory
 from . import institutional_learning_rules as learning_rules
 from . import institutional_model_audit as audit
@@ -116,6 +117,30 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
                   "report": report, "archive_review": manifest["archive_review"],
                   "archive_signature": manifest["archive_signature"]}
         return result, append(path, expected, result)
+    if schema in (ensemble.PLAN, ensemble.FINALIZE_INPUT, ensemble.HISTORY_INPUT):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if as_of_ns < registry.last_clock:
+            raise ValueError("ensemble memory clock regression")
+        if schema == ensemble.PLAN:
+            if as_of_ns != manifest["benchmark"]["declared_freeze_ns"]:
+                raise ValueError("ensemble registration requires freeze clock")
+            head = append(path, expected, manifest)
+            return {"schema": "scorpion.ensemble-registration.v1", "authority": "RESEARCH_ONLY",
+                    "plan_sha256": stable_hash(manifest), "authorizes_orders": False}, head
+        if schema == ensemble.HISTORY_INPUT:
+            _fields(manifest, base | {"claim_sha256"})
+            return ensemble.history(manifest["claim_sha256"], registry.ensemble_plans,
+                                    registry.ensemble_results, registry.audit_plans,
+                                    registry.audit_results, head=expected,
+                                    as_of_ns=as_of_ns), expected
+        _fields(manifest, base | {"ensemble_plan_sha256", "evidence"})
+        ensemble_plan = registry.ensemble_plans.get(digest(manifest["ensemble_plan_sha256"]))
+        if ensemble_plan is None:
+            raise ValueError("ensemble plan not registered")
+        ensemble_result = ensemble.resolve(ensemble_plan, manifest["evidence"], as_of_ns)
+        return ensemble_result, append(path, expected, ensemble_result)
     if schema in (audit.PLAN, audit.FINALIZE_INPUT, audit.HISTORY_INPUT, audit.OPPORTUNITY_INPUT):
         with closing(_connect(path)) as db, db:
             db.execute("BEGIN")
@@ -132,7 +157,8 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
         if schema == audit.HISTORY_INPUT:
             _fields(manifest, base | {"claim_sha256"})
             return audit.history(manifest["claim_sha256"], registry.audit_plans,
-                                 registry.audit_results, head=expected, as_of_ns=as_of_ns), expected
+                                 registry.audit_results, head=expected,
+                                    as_of_ns=as_of_ns), expected
         if schema == audit.OPPORTUNITY_INPUT:
             _fields(manifest, base | {"tasks", "declared_budget_microusd"})
             return audit.opportunities(registry.audit_results, manifest["tasks"], head=expected,
