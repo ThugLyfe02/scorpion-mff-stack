@@ -17,6 +17,7 @@ from typing import Any
 
 from . import institutional_execution_memory as execution_memory
 from . import institutional_learning_rules as learning_rules
+from . import institutional_model_audit as audit
 from . import institutional_regime_qualification as regime
 from . import institutional_research_portfolio as portfolio
 from .execution_meta_labels import _fields, _unique_json
@@ -61,6 +62,11 @@ class Registry:
         self.regime_registrations: dict[str, dict[str, Any]] = {}
         self.regime_results: dict[str, dict[str, Any]] = {}
         self.regime_rules: dict[str, str] = {}
+        self.audit_plans: dict[str, dict[str, Any]] = {}
+        self.audit_results: dict[str, dict[str, Any]] = {}
+        self.audit_campaigns: set[str] = set()
+        self.audit_claims: dict[str, tuple[int, set[str]]] = {}
+        self._resolving_audit = False
         self.execution_plans: dict[str, dict[str, Any]] = {}
         self.execution_results: dict[str, dict[str, Any]] = {}
         self.execution_clients: set[str] = set()
@@ -138,6 +144,35 @@ class Registry:
             finally:
                 self._resolving_learning = False
             self.learning_results[pin] = payload
+        elif schema == audit.PLAN:
+            claim, audit_cases, _ = audit.validate(payload)
+            benchmark = payload["benchmark"]
+            clock = benchmark["declared_freeze_ns"]
+            pin = stable_hash(payload)
+            prior_end, prior_groups = self.audit_claims.get(claim, (0, set()))
+            groups = {c.leakage_group for c in audit_cases}
+            if (pin in self.audit_plans or groups & prior_groups
+                    or min(c.feature_start_ns for c in audit_cases)
+                    <= prior_end+benchmark["embargo_ns"]):
+                raise ValueError("model audit claim evidence overlap or reuse")
+            self.consume(benchmark)
+            self.audit_plans[pin] = payload
+            self.audit_campaigns.add(benchmark["campaign"])
+            self.audit_claims[claim] = (max(c.label_event_ns for c in audit_cases)
+                                        +benchmark["embargo_ns"], prior_groups | groups)
+        elif schema == audit.RESULT:
+            pin = digest(payload["audit_plan_sha256"])
+            audit_plan = self.audit_plans.get(pin)
+            if audit_plan is None or pin in self.audit_results:
+                raise ValueError("unregistered or finalized model audit")
+            audit.recheck(payload, audit_plan)
+            clock = payload["as_of_ns"]
+            self._resolving_audit = True
+            try:
+                self.consume(payload["benchmark"])
+            finally:
+                self._resolving_audit = False
+            self.audit_results[pin] = payload
         elif schema == regime.REGISTRATION:
             pin = digest(payload["learning_plan_sha256"])
             learning_plan = self.learning_plans.get(pin)
@@ -218,6 +253,8 @@ class Registry:
         elif schema == REPORT_SCHEMA:
             verify_result(payload)
             campaign = payload["campaign"]
+            if campaign in self.audit_campaigns and not self._resolving_audit:
+                raise ValueError("model audit campaign must finalize through wrapper")
             if campaign in self.learning_campaigns and not self._resolving_learning:
                 raise ValueError("learning campaign must finalize through wrapper")
             clock = payload["as_of_ns"]

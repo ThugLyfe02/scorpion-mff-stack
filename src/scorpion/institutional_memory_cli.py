@@ -9,6 +9,7 @@ from typing import Any
 
 from . import institutional_execution_memory as execution_memory
 from . import institutional_learning_rules as learning_rules
+from . import institutional_model_audit as audit
 from . import institutional_regime_qualification as regime
 from . import institutional_research_allocation as allocation
 from . import institutional_research_portfolio as portfolio
@@ -115,6 +116,34 @@ def run(path: Path, expected: str, manifest: dict[str, Any], *,
                   "report": report, "archive_review": manifest["archive_review"],
                   "archive_signature": manifest["archive_signature"]}
         return result, append(path, expected, result)
+    if schema in (audit.PLAN, audit.FINALIZE_INPUT, audit.HISTORY_INPUT, audit.OPPORTUNITY_INPUT):
+        with closing(_connect(path)) as db, db:
+            db.execute("BEGIN")
+            _, _, registry = _scan(db, expected)
+        if as_of_ns < registry.last_clock:
+            raise ValueError("model audit memory clock regression")
+        if schema == audit.PLAN:
+            if as_of_ns != manifest["benchmark"]["declared_freeze_ns"]:
+                raise ValueError("model audit registration requires freeze clock")
+            head = append(path, expected, manifest)
+            return {"schema": "scorpion.model-audit-registration.v1",
+                    "authority": "RESEARCH_ONLY", "plan_sha256": stable_hash(manifest),
+                    "authorizes_orders": False}, head
+        if schema == audit.HISTORY_INPUT:
+            _fields(manifest, base | {"claim_sha256"})
+            return audit.history(manifest["claim_sha256"], registry.audit_plans,
+                                 registry.audit_results, head=expected, as_of_ns=as_of_ns), expected
+        if schema == audit.OPPORTUNITY_INPUT:
+            _fields(manifest, base | {"tasks", "declared_budget_microusd"})
+            return audit.opportunities(registry.audit_results, manifest["tasks"], head=expected,
+                                       as_of_ns=as_of_ns,
+                                       budget=manifest["declared_budget_microusd"]), expected
+        _fields(manifest, base | {"audit_plan_sha256", "evidence"})
+        audit_plan = registry.audit_plans.get(digest(manifest["audit_plan_sha256"]))
+        if audit_plan is None:
+            raise ValueError("model audit plan not registered")
+        audited = audit.resolve(audit_plan, manifest["evidence"], as_of_ns)
+        return audited, append(path, expected, audited)
     if schema in (regime.REGISTRATION, regime.FINALIZE_INPUT, regime.HISTORY_INPUT):
         with closing(_connect(path)) as db, db:
             db.execute("BEGIN")
