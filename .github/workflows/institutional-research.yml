@@ -1,0 +1,33 @@
+name: Institutional research qualification
+on:
+  pull_request:
+    paths:
+      - 'institutional/**'
+      - 'vendor/**'
+      - '.gitmodules'
+      - 'tests/test_institutional.py'
+      - 'pytest.ini'
+      - '.github/workflows/institutional-research.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify upstream provenance before installing runtime
+        run: python -m institutional.cli verify-sources
+      - name: Install pinned evaluation runtime
+        run: python -m pip install -r institutional/requirements-linux-py312.txt
+      - name: Run Scorpion offline suite
+        run: python -m pytest -q tests
+      - name: Qualify GS numerical agreement and Arctic MCP version isolation
+        run: python -m institutional.cli demo --ledger "$RUNNER_TEMP/institutional.sqlite" --gs --arctic-nonproduction

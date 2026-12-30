@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "sources": [
+    {
+      "name": "agent_skills",
+      "url": "https://github.com/janestreet/agent_skills.git",
+      "path": "vendor/agent_skills",
+      "commit": "45a7e47ad18b692e0df94df5619bc38b482f3d51",
+      "tree": "ac885efd670351e2589c4ede04d75a014318d558",
+      "tracked_entries": 6,
+      "license": "MIT",
+      "license_file": "LICENSE.md",
+      "license_sha256": "92cd3e89e1331afd684eef3d4e98c3e53259f572cc57667b63da223f61ecbc84"
+    },
+    {
+      "name": "gs-quant",
+      "url": "https://github.com/goldmansachs/gs-quant.git",
+      "path": "vendor/gs-quant",
+      "commit": "5594e34ee35e4963df7dcf6b05ec87607ebe4c10",
+      "tree": "ad9771c3af7d3108edc8556212e5412218d2fd1e",
+      "tracked_entries": 1864,
+      "license": "Apache-2.0",
+      "license_file": "LICENSE",
+      "license_sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+    },
+    {
+      "name": "ArcticDB",
+      "url": "https://github.com/man-group/ArcticDB.git",
+      "path": "vendor/ArcticDB",
+      "commit": "3e965f350bcfe214a61d3bce4283054d72ba45df",
+      "tree": "45037a506841e121732df5c4c492df6a177a7efd",
+      "tracked_entries": 2296,
+      "license": "BUSL-1.1",
+      "license_file": "LICENSE.txt",
+      "license_sha256": "b95d83bb7c23a18f11ad8da4dcdb45f7e235253f0c40f9afe593c152b90d26c2"
+    },
+    {
+      "name": "arcticdb_mcp",
+      "url": "https://github.com/YMuskrat/arcticdb_mcp.git",
+      "path": "vendor/arcticdb_mcp",
+      "commit": "044c7cad4f0ed947f3ca35a6457ab22f9473ab2f",
+      "tree": "d6e963da7bce20b8083b1fc1c5c0ca5711af89f9",
+      "tracked_entries": 46,
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "license_sha256": "e8a668ea87372eba13adb0d7be9728edac128111b9fb5a74fe3117351a47a216"
+    }
+  ]
+}
