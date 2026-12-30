@@ -18,6 +18,7 @@ ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}\Z")
 SHA = re.compile(r"[a-f0-9]{64}\Z")
 DATASETS = frozenset({"GLBX.MDP3", "OPRA.PILLAR", "XNAS.ITCH", "DBEQ.BASIC", "SYNTHETIC"})
 SCHEMA = "scorpion-normalized-mbp1-v1"
+DEPTH_SCHEMA = "scorpion-normalized-mbp10-top-v1"
 HEADER = ("ordinal", "publisher_id", "instrument_id", "symbol", "event_ns",
           "venue_recv_ns", "available_ns", "sequence", "flags", "kind",
           "bid_nano", "ask_nano", "bid_size", "ask_size", "replaces_ordinal")
@@ -88,8 +89,10 @@ class Grant:
         grant = cls(**{**raw, "instruments": tuple(raw["instruments"])})
         identifier(grant.grant_id)
         identifier(grant.issuer)
-        if grant.dataset not in DATASETS or grant.schema != SCHEMA:
+        if grant.dataset not in DATASETS or grant.schema not in {SCHEMA, DEPTH_SCHEMA}:
             raise PermissionError("dataset or schema not authorized")
+        if grant.dataset == "SYNTHETIC" and grant.schema != SCHEMA:
+            raise PermissionError("synthetic depth schema not admitted")
         if grant.usage != ("synthetic-research" if grant.dataset == "SYNTHETIC" else "private-historical-research"):
             raise PermissionError("unsupported usage; no redistribution or execution rights")
         integer(grant.start_ns, 1, NS_MAX)

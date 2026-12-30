@@ -1,4 +1,4 @@
-"""Bounded native DBN v3 MBP-1 decoder and field-by-field reconciliation.
+"""Bounded native DBN v3 MBP-1 and MBP-10 decoder and field-by-field reconciliation.
 
 Only a conservative subset is admitted. Actual venue receive time is never
 represented as observed local availability. No provider network calls.
@@ -38,36 +38,37 @@ def decompress(raw):
     return raw
 
 
-def frame_count(data):
-    # Independent framing audit: native v3 MBP-1 (80-byte records, no ts_out).
+def frame_count(data, schema="mbp-1"):
+    # Independent framing audit: native v3 MBP-1 and MBP-10, no ts_out.
+    size,rtype={"mbp-1":(80,1),"mbp-10":(368,10)}[schema]
     if len(data)<8 or data[:4]!=b"DBN\x03":
         raise ValueError("only DBN v3 is presently qualified")
     metadata_size=struct.unpack_from("<I",data,4)[0]
     offset=8+metadata_size
-    if not 8<offset<len(data) or (len(data)-offset)%80:
+    if not 8<offset<len(data) or (len(data)-offset)%size:
         raise ValueError("truncated or unexpected DBN record framing")
-    count=(len(data)-offset)//80
+    count=(len(data)-offset)//size
     integer(count,1,MAX_ROWS)
-    for i in range(offset,len(data),80):
-        if data[i]!=20 or data[i+1]!=1:
+    for i in range(offset,len(data),size):
+        if data[i]!=size//4 or data[i+1]!=rtype:
             raise ValueError("unexpected DBN record length/type")
     return count
 
 
-def decode(raw, definitions, *, dataset, modeled_delay_ns):
+def decode(raw, definitions, *, dataset, modeled_delay_ns, schema="mbp-1"):
     import databento as db
     import databento_dbn as dbn
     integer(modeled_delay_ns,1,60_000_000_000)
     data=decompress(raw)
-    declared=frame_count(data)
+    declared=frame_count(data,schema)
     store=db.DBNStore.from_bytes(data)
-    if (str(store.schema)!="mbp-1" or store.dataset!=dataset or store.metadata.ts_out
+    if (str(store.schema)!=schema or store.dataset!=dataset or store.metadata.ts_out
             or store.metadata.partial or store.metadata.not_found or store.metadata.limit is not None):
         raise ValueError("unsupported or partial native DBN metadata")
     rows=[]
     last=0
     for message in store:
-        if not isinstance(message,dbn.MBP1Msg):
+        if not isinstance(message,{"mbp-1":dbn.MBP1Msg,"mbp-10":dbn.MBP10Msg}[schema]):
             raise ValueError("unexpected native DBN message")
         event,received=int(message.ts_event),int(message.ts_recv)
         integer(event,1,NS_MAX)
@@ -118,8 +119,8 @@ def csv_bytes(rows):
     return out.getvalue().encode()
 
 
-def reconcile(raw, definitions, supplied, *, dataset, modeled_delay_ns):
-    decoded=decode(raw,definitions,dataset=dataset,modeled_delay_ns=modeled_delay_ns)
+def reconcile(raw, definitions, supplied, *, dataset, modeled_delay_ns, schema="mbp-1"):
+    decoded=decode(raw,definitions,dataset=dataset,modeled_delay_ns=modeled_delay_ns,schema=schema)
     if decoded!=tuple(supplied):
         raise ValueError("native DBN/normalized rows disagree")
     # Second independent path: DataFrame projection from actual native SDK.
@@ -138,7 +139,23 @@ def reconcile(raw, definitions, supplied, *, dataset, modeled_delay_ns):
         if row.kind=="QUOTE" and (row.bid_nano,row.ask_nano,row.bid_size,row.ask_size)!=(
                 int(record.bid_px_00),int(record.ask_px_00),int(record.bid_sz_00),int(record.ask_sz_00)):
             raise ValueError("native dataframe quote price/size mismatch")
-    report={"raw_sha256":hashlib.sha256(raw).hexdigest(),"rows":len(decoded),
+    depth_root=None
+    if schema=="mbp-10":
+        # Preserve an independently reconciled commitment to all ten levels,
+        # but never expose deeper levels to fill simulation.
+        columns=[f"{field}_{level:02d}" for level in range(10)
+                 for field in ("bid_px","ask_px","bid_sz","ask_sz","bid_ct","ask_ct")]
+        if not set(columns)<=set(df.columns):
+            raise ValueError("missing depth fields")
+        hasher=hashlib.sha256()
+        native=db.DBNStore.from_bytes(decompress(raw))
+        for msg,record in zip(native,df[columns].itertuples(index=False,name=None),strict=True):
+            values=tuple(int(getattr(msg,c)) for c in columns)
+            if values!=tuple(int(v) for v in record):
+                raise ValueError("native depth disagreement")
+            hasher.update(struct.pack("<"+"q"*len(values),*values))
+        depth_root=hasher.hexdigest()
+    report={"native_schema":schema,"depth_root":depth_root,"depth_fill_authority":False,"raw_sha256":hashlib.sha256(raw).hexdigest(),"rows":len(decoded),
             "row_root":digest([q.proof for q in decoded]),"modeled_delay_ns":modeled_delay_ns,
             "native_dbn_equivalence_verified":True,"external_completeness_verified":False,
             "provider_authentication_verified":False,"execution_authority":False}
@@ -155,11 +172,12 @@ def main():
     p.add_argument("--dataset",required=True)
     p.add_argument("--delay-ns",type=int,required=True)
     p.add_argument("--output",required=True)
+    p.add_argument("--schema",choices=["mbp-1","mbp-10"],default="mbp-1")
     args=p.parse_args()
     root=private_directory(args.directory)
     raw=file_bytes(scope_file(root,args.raw))
     definitions=json.loads(file_bytes(scope_file(root,args.definitions),16*1024*1024))
-    rows=decode(raw,definitions,dataset=args.dataset,modeled_delay_ns=args.delay_ns)
+    rows=decode(raw,definitions,dataset=args.dataset,modeled_delay_ns=args.delay_ns,schema=args.schema)
     import os
     fd=os.open(scope_file(root,args.output),os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     with os.fdopen(fd,"wb") as f:

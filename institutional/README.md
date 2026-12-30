@@ -229,3 +229,40 @@ The post-campaign output is private and signed proposals may be transferred only
 through operator-approved transport. The companion RSI revision is pinned in
 the institutional CI. No actual broker credentials/calls or strategy promotion
 were used in the native synthetic end-to-end test.
+
+### Operational qualification extension
+
+- Native MBP-10: use `--schema mbp-10` on the offline normalizer and
+  `scorpion-normalized-mbp10-top-v1` on both the signed grant and capture.
+  All ten bid/ask price, size and count levels are reconciled between native
+  records and dataframe, then committed by a depth hash. Replay remains
+  strictly top-of-book; no deeper fill, queue-position or completeness claim.
+- Independent mTLS: use `tls` in authority and client configuration with
+  `ca`, `certificate`, `private_key` filenames in their respective private
+  directories. Provision separate server/client certificates from an
+  operator-owned CA (server SAN must match client hostname). The authority
+  still verifies signed worker requests independently of transport. The
+  packaged systemd unit binds loopback by default. For remote workers use
+  a private network with explicit firewall allowlist and a reviewed
+  TLS-preserving forwarding path, or set the host to a private interface
+  in a reviewed service override; do not expose to public Internet.
+  Deploy and rotate private keys out of source control. The unit is a
+  deployment template, not proof of an active service.
+- Provider scope: `python -m institutional.research.provider_preflight
+  --directory PRIVATE --config metadata.json --credential databento.key`
+  estimates record count and cost only. Config fields: dataset, schema,
+  symbols, start_ns, end_ns, max_rows, max_cost_usd. No downloads,
+  exchange entitlements or purchases are implied by metadata success.
+- `surface.calibrate` checks observed European quote bounds, parity, slope,
+  convexity and matched calendar nodes; rejects unsupported or anomalous
+  surfaces. `surface.interpolate` is a diagnostic within observed strike
+  support only. It is not a global no-arbitrage fit or executable quote.
+  American options require a separately qualified model. No exchange
+  margin calibration is claimed.
+- `operational_gate.evaluate` requires independently pinned, distinct
+  Ed25519 keys for all eight controls and signed, scoped, expiring evidence
+  references. It verifies attestations, not the external evidence itself.
+  A positive result is not permission to trade. No real keys or broker
+  data are included in tests. ArcticDB production use requires legal
+  clearance for the specific pinned release or an authorized alternative;
+  Goldman Marquee data requires separately granted credentials/rights.

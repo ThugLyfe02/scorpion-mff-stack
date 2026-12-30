@@ -1,7 +1,7 @@
 """Independent asymmetric evidence custody and centralized one-use enrollment.
 
 A single durable authority database arbitrates concurrently arriving workers.
-Network endpoint is loopback-only; a reviewed TLS/mTLS proxy is required for
+Plaintext endpoint is loopback-only; mutually authenticated TLS is required for
 remote deployment. No shared signing secret enters research workers.
 """
 from __future__ import annotations
@@ -122,8 +122,8 @@ class EnrollmentAuthority:
         return result
 
 
-def serve(authority,port=0):
-    """Create a local HTTP service for TLS proxy deployment; no raw data endpoint."""
+def serve(authority,port=0,*,tls_context=None,host="127.0.0.1"):
+    """Create bounded local HTTP or mutual-TLS service; no raw data endpoint."""
     from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
@@ -144,7 +144,11 @@ def serve(authority,port=0):
             self.send_header("Content-Length",str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-    import threading
+    import threading,ssl
+    if tls_context is None and host!="127.0.0.1":
+        raise PermissionError("plaintext authority must remain loopback")
+    if tls_context is not None and (tls_context.verify_mode!=ssl.CERT_REQUIRED or tls_context.minimum_version<ssl.TLSVersion.TLSv1_2):
+        raise PermissionError("mutual TLS required")
     class BoundedServer(ThreadingHTTPServer):
         daemon_threads=True
         def __init__(self,*args):
@@ -158,12 +162,18 @@ def serve(authority,port=0):
             except BaseException:
                 self.slots.release();raise
         def process_request_thread(self,request,address):
-            try: super().process_request_thread(request,address)
+            try:
+                request.settimeout(5)
+                if tls_context is not None:
+                    request=tls_context.wrap_socket(request,server_side=True)
+                super().process_request_thread(request,address)
+            except (OSError,ssl.SSLError):
+                self.shutdown_request(request)
             finally: self.slots.release()
-    return BoundedServer(("127.0.0.1",port),Handler)
+    return BoundedServer((host,port),Handler)
 
 
-def request_remote(base,path,request,public_key,purpose):
+def request_remote(base,path,request,public_key,purpose,*,tls_context=None):
     import urllib.request
     from urllib.parse import urlsplit
     u=urlsplit(base)
@@ -176,7 +186,11 @@ def request_remote(base,path,request,public_key,purpose):
     if len(data)>MAX_REQUEST: raise ValueError("request budget")
     class RejectRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self,*a,**kw): raise PermissionError("authority redirects forbidden")
-    opener=urllib.request.build_opener(RejectRedirect())
+    import ssl
+    if tls_context is not None and (u.scheme!="https" or not tls_context.check_hostname or tls_context.verify_mode!=ssl.CERT_REQUIRED):
+        raise PermissionError("verified HTTPS required")
+    opener=urllib.request.build_opener(RejectRedirect(),urllib.request.ProxyHandler({}),
+                                      urllib.request.HTTPSHandler(context=tls_context))
     with opener.open(urllib.request.Request(base.rstrip("/")+path,data=data,
                      headers={"Content-Type":"application/json"},method="POST"),timeout=10) as response:
         raw=response.read(MAX_REQUEST+1)
@@ -187,9 +201,9 @@ def request_remote(base,path,request,public_key,purpose):
 
 
 class AuthorityClient:
-    def __init__(self,base,worker,private_key,authority_key):
+    def __init__(self,base,worker,private_key,authority_key,*,tls_context=None):
         self.base=base;self.worker=identifier(worker)
-        self.private_key=private_key;self.authority_key=authority_key
+        self.private_key=private_key;self.authority_key=authority_key;self.tls_context=tls_context
 
     def reserve(self,admission,stream,protocol,candidates):
         import secrets
@@ -201,7 +215,7 @@ class AuthorityClient:
            "publisher":stream[0],"instrument":stream[1],"start_ns":protocol.start_ns,
            "split_ns":protocol.split_ns,"end_ns":protocol.end_ns,"plan":plan,"issued_ns":time.time_ns()}
         ticket=request_remote(self.base,"/reserve",envelope(p,self.private_key,"reserve-research"),
-                              self.authority_key,"research-enrollment")
+                              self.authority_key,"research-enrollment",tls_context=self.tls_context)
         t=verify_envelope(ticket,self.authority_key,"research-enrollment")
         for key in ("worker","nonce","plan","start_ns","split_ns","end_ns"):
             if t.get(key)!=p[key]: raise PermissionError("authority ticket binding mismatch")
@@ -212,7 +226,7 @@ class AuthorityClient:
         t=verify_envelope(ticket,self.authority_key,"research-enrollment")
         p={"worker":self.worker,"nonce":t["nonce"],"bundle":bundle["receipt"],"issued_ns":time.time_ns()}
         signed=request_remote(self.base,"/complete",envelope(p,self.private_key,"complete-research"),
-                              self.authority_key,"research-completion")
+                              self.authority_key,"research-completion",tls_context=self.tls_context)
         result=verify_envelope(signed,self.authority_key,"research-completion")
         if any(result[k]!=p[k] for k in ("worker","nonce","bundle")) or result["execution_authority"] is not False:
             raise PermissionError("authority completion binding mismatch")
@@ -228,9 +242,13 @@ def keypair_from_files(root, private, public):
 
 
 def client_from_config(root, config):
-    exact_keys(config,{"base","worker","private_key","authority_public_key"})
+    fields={"base","worker","private_key","authority_public_key"}
+    if "tls" in config: fields.add("tls")
+    exact_keys(config,fields)
     private,public=keypair_from_files(root,config["private_key"],config["authority_public_key"])
-    return AuthorityClient(config["base"],config["worker"],private,public)
+    from .authority_tls import context_from_config
+    ctx=context_from_config(root,config["tls"],server=False) if "tls" in config else None
+    return AuthorityClient(config["base"],config["worker"],private,public,tls_context=ctx)
 
 
 def main():
@@ -239,14 +257,17 @@ def main():
     from .admission import load_json
     from .health_contract import private_file
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,Ed25519PublicKey
-    p=argparse.ArgumentParser(description="Single-writer research authority, loopback behind reviewed TLS proxy")
+    p=argparse.ArgumentParser(description="Single-writer research authority, private mutual TLS optional on loopback")
     p.add_argument("--directory",required=True)
     p.add_argument("--config",required=True)
     p.add_argument("--port",type=int,required=True)
+    p.add_argument("--host",default="127.0.0.1")
     args=p.parse_args()
     root=private_directory(args.directory)
     cfg=load_json(scope_file(root,args.config))
-    exact_keys(cfg,{"authority_private_key","workers","aliases"})
+    fields={"authority_private_key","workers","aliases"}
+    if "tls" in cfg: fields.add("tls")
+    exact_keys(cfg,fields)
     key=Ed25519PrivateKey.from_private_bytes(private_file(scope_file(root,cfg["authority_private_key"]),32))
     workers={identifier(k):Ed25519PublicKey.from_public_bytes(scope_file(root,v).read_bytes()) for k,v in cfg["workers"].items()}
     aliases={}
@@ -257,7 +278,9 @@ def main():
         aliases[key_t]=identifier(item["asset"])
     os.umask(0o077)
     authority=EnrollmentAuthority(root/"authority.sqlite",key,workers,aliases)
-    server=serve(authority,integer(args.port,1024,65535))
+    from .authority_tls import context_from_config
+    ctx=context_from_config(root,cfg["tls"],server=True) if "tls" in cfg else None
+    server=serve(authority,integer(args.port,1024,65535),tls_context=ctx,host=args.host)
     try: server.serve_forever()
     finally: server.server_close()
 

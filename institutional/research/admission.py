@@ -9,7 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from institutional.evidence import digest
-from .contracts import Capture, Grant, Quote, HEADER, file_bytes, optional_int, parse_int, sha
+from .contracts import Capture, Grant, Quote, HEADER, DEPTH_SCHEMA, file_bytes, optional_int, parse_int, sha
 
 
 def load_json(path):
@@ -98,7 +98,8 @@ def read_capture(*, normalized, raw, definitions, grant_envelope, capture_envelo
         if native_delay_ns is None or capture.clock_mode != "historical-venue-receive-plus-modeled-delay":
             raise PermissionError("native reconciliation and explicit modeled delay required for historical captures")
         from .native_dbn import reconcile
-        proof = reconcile(raw_bytes, defs, rows, dataset=capture.dataset, modeled_delay_ns=native_delay_ns)
+        proof = reconcile(raw_bytes, defs, rows, dataset=capture.dataset, modeled_delay_ns=native_delay_ns,
+                          schema="mbp-10" if capture.schema == DEPTH_SCHEMA else "mbp-1")
         receipt["native_reconciliation"] = proof
         receipt["raw_decode_equivalence_verified"] = True
     receipt["receipt"] = digest(receipt)
