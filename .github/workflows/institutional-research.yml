@@ -31,12 +31,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ThugLyfe02/rsi
-          ref: 822260ee4dae09a2b7743841d15a823b119bb40e
+          ref: 7baabad880f79428d5619a86e7367f55d1c25558
           path: rsi-lab
           persist-credentials: false
       - name: Run Scorpion offline suite including observer and institutional campaign
         run: |
-          test "$(git -C rsi-lab rev-parse HEAD)" = "822260ee4dae09a2b7743841d15a823b119bb40e"
+          test "$(git -C rsi-lab rev-parse HEAD)" = "7baabad880f79428d5619a86e7367f55d1c25558"
+          test -f rsi-lab/institutional_intake.py
           PYTHONPATH="$GITHUB_WORKSPACE/rsi-lab:$GITHUB_WORKSPACE" python -m pytest -q tests observer
       - name: Qualify GS numerical agreement and Arctic MCP version isolation
         run: python -m institutional.cli demo --ledger "$RUNNER_TEMP/institutional.sqlite" --gs --arctic-nonproduction

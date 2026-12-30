@@ -162,19 +162,27 @@ def tournament(rows, stream, candidates, protocol):
         raise ValueError("research compute budget")
     max_history = max(c.lookback for c in candidates)
     train = opportunities(rows, stream, protocol, protocol.start_ns, protocol.split_ns, max_history)
-    board = [score(c, train, protocol, 3)[0] for c in candidates]
+    board, matrix = [], {}
+    for c in candidates:
+        metrics, outcomes = score(c, train, protocol, 3)
+        board.append(metrics)
+        matrix[c.name] = [row["pnl"] for row in outcomes]
+    from .qualification_stats import familywise_training
+    diagnostics = familywise_training(matrix, block_size=3) if train else {
+        "status":"WITHHELD_EMPTY_TRAINING","adjusted_p_values":None,"execution_authority":False}
     qualified = [s for s in board if s["round_trips"] >= protocol.min_train_trades
                  and s["net_usd"] is not None and s["net_usd"] > 0]
     winner = max(qualified, key=lambda s:(s["net_usd"], -s["observed_drawdown_usd"], s["name"])) if qualified else None
     report = {"schema": 1, "authority": "RESEARCH_ONLY", "protocol": digest(asdict(protocol)),
               "candidate_registry": digest([asdict(c) for c in candidates]), "trials": len(candidates),
               "train_cases": len(train), "training_board": board, "selected": winner["name"] if winner else None,
-              "holdout": None, "execution_authority": False, "broker_fills_verified": False,
-"multiple_testing_adjustment_verified": False,
+              "holdout": None, "selected_config": None, "execution_authority": False, "broker_fills_verified": False,
+"multiple_testing_adjustment_verified": False, "training_familywise_diagnostic": diagnostics,
               "diagnostic_policy": "fixed triple-fee, grid-delay cap, two-grid exit where feasible; never reselect"}
     outcomes = ()
     if winner:
         selected = next(c for c in candidates if c.name == winner["name"])
+        report["selected_config"] = asdict(selected)
         holdout = opportunities(rows, stream, protocol, protocol.split_ns, protocol.end_ns, max_history)
         normal, outcomes = score(selected, holdout, protocol, 1)
         stressed, _ = score(selected, holdout, protocol, 3)

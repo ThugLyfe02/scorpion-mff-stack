@@ -16,7 +16,7 @@ def load_json(path):
     return json.loads(file_bytes(path, 512 * 1024))
 
 
-def read_capture(*, normalized, raw, definitions, grant_envelope, capture_envelope, key, now_ns):
+def read_capture(*, normalized, raw, definitions, grant_envelope, capture_envelope, key, now_ns, native_delay_ns=None):
     grant = Grant.verify(grant_envelope, key, now_ns)
     capture = Capture.verify(capture_envelope, key, grant)
     raw_bytes = file_bytes(raw)
@@ -94,5 +94,12 @@ def read_capture(*, normalized, raw, definitions, grant_envelope, capture_envelo
         "raw_decode_equivalence_verified": False, "external_completeness_verified": False,
         "execution_authority": False,
     }
+    if capture.dataset != "SYNTHETIC" or native_delay_ns is not None:
+        if native_delay_ns is None or capture.clock_mode != "historical-venue-receive-plus-modeled-delay":
+            raise PermissionError("native reconciliation and explicit modeled delay required for historical captures")
+        from .native_dbn import reconcile
+        proof = reconcile(raw_bytes, defs, rows, dataset=capture.dataset, modeled_delay_ns=native_delay_ns)
+        receipt["native_reconciliation"] = proof
+        receipt["raw_decode_equivalence_verified"] = True
     receipt["receipt"] = digest(receipt)
     return tuple(rows), receipt

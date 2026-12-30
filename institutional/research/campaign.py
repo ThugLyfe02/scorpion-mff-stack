@@ -49,7 +49,7 @@ def scope_file(root, name):
     return p
 
 
-def execute(root, plan, key, *, now_ns=None, verify_gs=False):
+def execute(root, plan, key, *, now_ns=None, verify_gs=False, native_delay_ns=None, authority=None):
     root = private_directory(root)
     exact_keys(plan, {"grant", "capture", "normalized", "raw", "definitions", "protocol",
                       "candidates", "stream", "dependency_streams", "positions", "scenarios"})
@@ -57,7 +57,7 @@ def execute(root, plan, key, *, now_ns=None, verify_gs=False):
     rows, admission = read_capture(
         normalized=scope_file(root, plan["normalized"]), raw=scope_file(root, plan["raw"]),
         definitions=scope_file(root, plan["definitions"]), grant_envelope=load_json(scope_file(root, plan["grant"])),
-        capture_envelope=load_json(scope_file(root, plan["capture"])), key=key, now_ns=now_ns)
+        capture_envelope=load_json(scope_file(root, plan["capture"])), key=key, now_ns=now_ns, native_delay_ns=native_delay_ns)
     protocol = Protocol(**plan["protocol"]).validate()
     if not admission["start_ns"] <= protocol.start_ns < protocol.end_ns <= admission["end_ns"]:
         raise ValueError("protocol outside admitted capture scope")
@@ -85,6 +85,9 @@ def execute(root, plan, key, *, now_ns=None, verify_gs=False):
         registry = Registry(path)
     finally:
         os.umask(old)
+    if admission["dataset"] != "SYNTHETIC" and authority is None:
+        raise PermissionError("historical campaigns require independently controlled enrollment authority")
+    ticket = authority.reserve(admission, stream, protocol, candidates) if authority else None
     enrollment = registry.reserve(admission, stream, protocol, candidates)
     board, outcomes = tournament(rows, stream, candidates, protocol)
     grid = tuple(range(protocol.start_ns, protocol.split_ns, protocol.grid_ns))
@@ -99,6 +102,12 @@ def execute(root, plan, key, *, now_ns=None, verify_gs=False):
         gs_check = verify_training(rows, stream, protocol)
     bundle = compile_bundle(enrollment=enrollment, admission=admission, tournament=board,
                             dependency=dependency, risk=risk, decay=decay, examiner=examination, gs_check=gs_check)
+    if ticket:
+        from institutional.evidence import digest
+        bundle["independent_enrollment_ticket"] = ticket
+        bundle["receipt"] = digest({k:v for k,v in bundle.items() if k!="receipt"})
+        completion = authority.complete(ticket,bundle)
+        private_write(root/(enrollment+".authority.json"),completion)
     registry.complete(enrollment, bundle)
     private_write(root / (enrollment+".json"), bundle)
     return public_health(bundle)
@@ -110,6 +119,8 @@ def main():
     p.add_argument("--plan", required=True)
     p.add_argument("--key-file", required=True)
     p.add_argument("--verify-gs", action="store_true")
+    p.add_argument("--native-delay-ns",type=int)
+    p.add_argument("--authority-config")
     p.add_argument("--health-key-file")
     p.add_argument("--health-out")
     args = p.parse_args()
@@ -131,7 +142,12 @@ def main():
         if health_path.exists():
             raise FileExistsError("health output already exists")
     # Output is limited to aggregate research health. Detailed bundle stays on disk.
-    health = execute(root, load_json(scope_file(root, args.plan)), key, verify_gs=args.verify_gs)
+    authority=None
+    if args.authority_config:
+        from .custody import client_from_config
+        authority=client_from_config(root,load_json(scope_file(root,args.authority_config)))
+    health = execute(root, load_json(scope_file(root, args.plan)), key, verify_gs=args.verify_gs,
+                     native_delay_ns=args.native_delay_ns,authority=authority)
     if transport_key is not None:
         private_write(health_path,seal(health,transport_key,time.time_ns()))
     print(json.dumps(health, indent=2))

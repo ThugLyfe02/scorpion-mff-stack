@@ -120,3 +120,112 @@ only receipt hash, status, count, issuer/time and explicit no-execution authorit
 The portable consumer verifies MAC, digest, strict schema, freshness, deduplication
 and rollback in a local inbox. Use private transport and an independently provisioned
 transport secret on each consumer. No automatic networking, orders or signal routing.
+
+## Frontier qualification extension
+
+### Native DataBento decode and evidence qualification
+
+The pinned official SDK and native DBN dependency now decode **DBN v3 MBP-1**
+records from private local files (plain and single-frame Zstandard). The
+independent framing check and DataFrame projection reconcile exact integer
+prices, sizes, publisher/instrument IDs, event and receive clocks and sequence.
+Bad clocks, unsupported snapshots/publisher-specific flags, truncated framing,
+unresolved instrument definitions and unavailable top-of-book states are rejected
+or marked explicitly unavailable. No external provider completeness/entitlement
+or exchange timestamp agreement is asserted. Older DBN versions, other schemas
+and concatenated compression frames are deliberately not admitted.
+
+Using an operator-owned directory and reviewed dated definitions:
+
+```sh
+python -m institutional.research.native_dbn --directory /private/campaign \
+  --raw capture.dbn.zst --definitions definitions.json --dataset GLBX.MDP3 \
+  --delay-ns 1000000 --output normalized.csv
+```
+
+Sign the exact generated normalized, raw and definitions bytes using the existing
+operator grant/capture workflow. The delay is a historical modeling assumption,
+not observed client latency. Non-synthetic campaigns now require both native
+row reconciliation and independently controlled enrollment; the old normalized
+CSV-only path is deliberately insufficient. Native provider docs:
+https://databento.com/docs/schemas/mbp-1 and
+https://databento.com/docs/conventions/common-fields-enums-types.
+
+### Central independent custody
+
+Run the authority separately from workers:
+
+```sh
+python -m institutional.research.custody --directory /private/authority \
+  --config authority.json --port 8765
+```
+
+Authority config keys: `authority_private_key` (raw Ed25519 private key filename),
+`workers` (worker ID -> public key filename), `aliases` (list of dataset,
+publisher, instrument, asset mappings). Map instrument aliases to the same
+canonical economic identity under independent custody. The mapping digest is
+frozen in the SQLite store; changing it requires explicit data migration. The
+single-writer authority consumes holdout windows before scoring and rejects
+overlap across mapped datasets, concurrent requests, replay and duplicate
+completions. It is loopback only with bounded connections; to serve remote
+workers, deploy a reviewed TLS/mTLS reverse proxy, private network ACL and
+durable single-writer storage. No multi-host HA or production deployment is
+claimed. Worker config keys: base, worker, private_key, authority_public_key.
+
+```sh
+python -m institutional.research.campaign --directory /private/campaign \
+  --plan plan.json --key-file operator.key --native-delay-ns 1000000 \
+  --authority-config worker.json --verify-gs
+```
+
+Reservation is consumed before computation; a crash does not permit a new
+holdout attempt. Signed authority completion binds the finished bundle and is
+stored separately. Local and central custody must be independently administered;
+this cannot prevent deliberate analysis outside the sanctioned workflow.
+
+### Additional research diagnostics
+
+- Training familywise shared-block max-T bootstrap: fixed matched family,
+  centered/shared resampling, budget and sample gates, explicit unresolved or
+  degenerate abstention. It is a diagnostic under approximate block
+  exchangeability assumptions, not independent significance or promotion.
+- Quote-bounded implied vol: invert European marks, refuse stale inputs and
+  economically unsupported quotes. No surface interpolation or actual
+  venue-margin formula is claimed. Independent signed paper margin evidence can
+  be compared with model scenario loss; it cannot relax risk policy.
+- Signed prospective-window half-life: insufficient, overlapping, nonpositive
+  or uncertain windows abstain. Log-linear descriptive fit and interval only
+  under its assumptions. The signing party attests independent provenance.
+- Matched synthetic storage comparison:
+  `python -m institutional.research.storage_benchmark --rows 50000 --repeats 5 --arctic-nonproduction`.
+  Compares exact result hashes and records timings; cache is not controlled,
+  workload is synthetic, and ArcticDB use remains nonproduction only.
+
+### Paper evidence and compounding intelligence
+
+The post-campaign bridge consumes a private plan file with keys bundle, completion,
+authority_public, broker_export, broker_public, intents, account, review,
+review_public, candidate, proposal_private, max_age_ns, output.
+All referenced names are private files under the campaign directory. Broker
+export and independent review are **separate Ed25519 attestations**, and the
+authority, broker observer, reviewer and proposal issuer keys must differ.
+The broker export commits to the exact intent journal hash, expected paper
+account/campaign, terminal broker orders, fill quantities, prices, fees and
+completeness attestation. Every fill reconciles against one intent and actual
+broker identity; cost is decimal arithmetic. No provider-signed evidence is
+claimed. The review binds the selected candidate, campaign and reconciled
+paper evidence and attests independent prospective verification. Zero fills or
+unresolved orders do not enter the proposal loop.
+
+```sh
+python -m institutional.research.post_campaign --directory /private/campaign --plan post-plan.json
+```
+
+This closes an immutable one-use review into at most three bounded candidate
+mutations and a detached RSI-compatible proposal packet. A separate RSI
+institutional intake verifies chain, signature, replay and candidate bounds.
+Every descendant needs fresh holdout; zero routing-mask or capital authority.
+The post-campaign output is private and signed proposals may be transferred only
+through operator-approved transport. The companion RSI revision is pinned in
+the institutional CI. No actual broker credentials/calls or strategy promotion
+were used in the native synthetic end-to-end test.
