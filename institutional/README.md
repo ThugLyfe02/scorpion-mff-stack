@@ -43,3 +43,70 @@ The upstream Arctic MCP is exercised separately inside a disposable local LMDB q
 - MFF retains its existing parser, risk governor, broker, and execution logic. No existing trade activation or policy is altered.
 - Stock Finder can later consume a reviewed research receipt, not an execution instruction. HIVE should consume only aggregate receipt IDs and health status through its existing reviewed read-only event contract; neither needs a second copy of these dependencies.
 - Before any production rollout: confirm ArcticDB license; qualify native/runtime parity or a reviewed release; introduce provider entitlements and a schema-specific DataBento ingestion contract (event/receive times, sequence, correction lineage, corporate actions); test point-in-time historical replay; conduct independent load, recovery and access-control qualification. No production entitlement, API credentials, alpha performance or live activation is asserted.
+
+## Private institutional campaign (P0/P1)
+
+The new campaign consumes a **normalized quote capture** produced by an independently
+reviewed DataBento/APEX normalizer. It does not call DataBento, request paid downloads,
+or imply entitlement. It is complementary to the separate APEX metadata/capture
+branch. The raw file bytes, normalized bytes and dated instrument-definition bytes
+are pinned together; native DBN decoding equivalence and external completeness are
+still explicitly unverified. A venue packet sequence is not assumed to be contiguous
+per instrument. Raw flags are preserved; the upstream normalizer must classify
+invalid/reset/withdrawal/gap messages and establish the available-time clock semantics.
+
+1. Create an operator-owned private directory outside Git (`chmod 700`).
+2. Place the original raw file, normalized CSV, dated definitions JSON, operator
+   grant and capture envelopes, and plan JSON there. Use the exact schemas in
+   `research/contracts.py` and `tests/test_institutional_research.py`. Operator
+   grant and capture envelopes have exactly `grant` or `capture` and `mac`;
+   the MAC is HMAC-SHA256 over canonical JSON using an independently managed
+   secret (32+ bytes). Signing is an operator attestation, **not** a vendor
+   signature or substitute for data usage rights. No keys/data in Git or CI.
+3. For the normalized CSV: price units are integer 1e-9 currency units, timestamps
+   are integer nanoseconds, export ordinals contiguous from 1, venue receive and
+   availability clocks separate, explicit quote/correction/withdraw/gap/heartbeat
+   types. This is a Scorpion contract, not a claim that arbitrary DBN exports
+   have this schema. Dated instrument mapping must be unambiguous.
+4. Run with the pinned qualification environment:
+
+```sh
+python -m institutional.research.campaign --directory /private/scorpion-campaign \
+  --plan plan.json --key-file operator.key --verify-gs
+```
+
+This admits exact signed bytes and rejects scope mismatches, malformed quantities,
+clock regressions, invalid instrument identity, missing/extra rows and bad correction
+lineage. Research clock is based on declared availability, not presumed local receive
+time. Gaps latch a stream unavailable; withdrawal and stale quotes do not become
+fictitious fills. Explicit capture gaps are not externally verified completeness.
+
+- Replay is deterministic; simulated entries/exits must use strictly later available
+  quotes and visible size. Unresolved round trips cannot be scored as zero.
+- Tournament candidates are pre-registered; the training board is evaluated under
+  triple fees. A single selected candidate is then measured on reserved holdout,
+  with matched long/abstain controls, fixed latency and later-exit counterfactuals.
+  These controls are descriptive, not corrected for multiple testing. A persistent
+  local registry consumes a holdout before evaluation (including on crash), refuses
+  overlapping previously studied intervals for the same dataset/stream and prohibits
+  burn-and-retry in the same registry. It is not a cross-machine trust authority;
+  deploy it under independent custody and reconcile across datasets/aliases.
+- Derivatives twin uses European BSM and linear stocks/futures, analytic delta/gamma/
+  vega and explicit stress scenarios; not actual broker/exchange margin, option
+  surface calibration, margin offsets, American exercise or live position truth.
+  A bounded deterministic joint/idiosyncratic matrix is available in `risk.py`.
+- Dependency graph aligns log returns on the training grid and suppresses insufficient
+  or constant-series correlations. Correlation is not causality. Alpha decay is
+  disjoint block surveillance; it intentionally does not invent a half-life.
+- Metamorphic checks test future-suffix invariance, fee monotonicity and visible
+  capacity. Optional GS Quant verification checks actual admitted training segments
+  against an independent numerical implementation.
+- Compilation binds component hashes, enrollment and explicit non-promotion
+  blockers into a content-addressed research bundle under mode 0600. The only
+  standard output is restricted health metadata; retain private results locally.
+  A digest is integrity evidence, not a signature or proof that a campaign ran.
+  Existing execution policies and capital authority remain unchanged.
+
+Synthetic regression tests exercise all components and a 2,000-candidate screening
+run. No provider credentials, real market replay, authentic fills, profitability
+or operational throughput claims are made by the fixture.
