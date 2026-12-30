@@ -44,8 +44,12 @@ from .regime_memory import inventory as regime_memory_inventory
 from .registered import SOURCE
 from .research_frontier import SOURCE as FRONTIER_SOURCE
 from .research_frontier import inventory as frontier_inventory
+from .research_lineage import inventory as lineage_inventory
+from .research_lineage import relevant as lineage_relevant
 from .stock_review_projection import KINDS as PROJECTION_KINDS
 from .stock_review_projection import projections
+from .yield_exchange import SOURCE as YIELD_SOURCE
+from .yield_exchange import inventory as yield_inventory
 
 
 def inventory(
@@ -81,6 +85,8 @@ def inventory(
     preservation_records: list[Record] = []
     projection_records: list[Record] = []
     forward_records: list[Record] = []
+    yield_records: list[Record] = []
+    lineage_records: list[Record] = []
     source_receipts: dict[str, Counter[str]] = defaultdict(Counter)
     with lake.connection() as db:
         db.execute("BEGIN")
@@ -99,6 +105,10 @@ def inventory(
             p = b["payload"]
             counts[(kind, provenance)] += 1
             days[r.ingested[:10]][provenance] += 1
+            if lineage_relevant(r):
+                lineage_records.append(r)
+            if b["source"].startswith(YIELD_SOURCE):
+                yield_records.append(r)
             if kind == FORWARD_KIND:
                 forward_records.append(r)
             if kind in PROJECTION_KINDS:
@@ -248,6 +258,8 @@ def inventory(
             prediction_records, attribution_records, health_records, preservation_records
         ),
         "forward_knowledge_imports": forward_inventory(forward_records),
+        "cross_system_evidence_yield": yield_inventory(yield_records, forward_records),
+        "research_lineage": lineage_inventory(lineage_records),
         "stock_review_projections": projections(projection_records),
         "historical_stock_capture_sessions": [
             {

@@ -11,6 +11,7 @@ from scorpion.compound import decision_attribution as attribution
 from scorpion.compound import predictive_health as health
 from scorpion.compound import predictive_model as model
 from scorpion.compound import predictive_trials as trials
+from scorpion.compound import research_lineage
 from scorpion.compound.evidence_room import inventory
 from scorpion.compound.ledger import IntegrityError, Lake
 from scorpion.compound.registered import settle
@@ -194,6 +195,9 @@ def test_actual_ledger_prospective_receipts_and_late_miss(tmp_path, monkeypatch)
     assert sum(b["forecast_count"] for b in all_rows["bins"]) == 7
     assert calibration.audit(lake, holdout, now=close + timedelta(seconds=10)) == calibrated
     assert inventory(lake)["calibration_observatory"]["receipts"] == 7
+    assert len(research_lineage.run_due(lake)["audits"]) == 1
+    assert research_lineage.run_due(lake)["audits"] == []
+    assert inventory(lake)["research_lineage"]["unique_holdout_registrations"] == 1
     monkeypatch.setattr(model, "FOLLOW_THRESHOLD", 0.8)
     with pytest.raises(IntegrityError, match="recipe"):
         trials.score(lake, holdout)
@@ -333,6 +337,7 @@ def test_settlement_uses_one_durable_lake():
         "research-frontier",
         "regime-memory",
         "failure-replay",
+        "research-lineage",
         "predictive-trials",
         "calibration-observatory",
         "predictive-health",

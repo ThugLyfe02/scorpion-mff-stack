@@ -37,11 +37,13 @@ from .registered import register, settle, settle_due
 from .research_frontier import budget_plan
 from .research_frontier import inventory as research_inventory
 from .research_frontier import run_due as run_frontier
+from .research_lineage import run_due as run_lineage
 from .runtime_feed import RuntimeFeedPolicy, RuntimeSignalFeed
 from .spool import consume_pending
 from .supervisor import ResearchPolicy
 from .wire import key_from_env
 from .witness import read_public
+from .yield_exchange import consume as consume_yield
 
 
 def code_fingerprint() -> str:
@@ -158,7 +160,13 @@ def main() -> int:
     broker_truth.add_argument("--account-hash", required=True)
     for name in ("journal-statement", "broker-statement", "journal-public", "broker-public"):
         broker_truth.add_argument("--" + name, type=Path, required=True)
-    for name in ("capacity-observatory", "research-frontier", "regime-memory", "failure-replay"):
+    for name in (
+        "capacity-observatory",
+        "research-frontier",
+        "regime-memory",
+        "failure-replay",
+        "research-lineage",
+    ):
         command = sub.add_parser(name)
         command.add_argument("--lake", type=Path, required=True)
         command.add_argument("--limit", type=int, default=10)
@@ -204,6 +212,7 @@ def main() -> int:
     spool.add_argument("--interval", type=float, default=30)
     spool.add_argument("--capture-receipts", action="store_true")
     spool.add_argument("--forward-certificates", action="store_true")
+    spool.add_argument("--yield-certificates", action="store_true")
     args = parser.parse_args()
     result: dict[str, Any]
     if args.command == "code-fingerprint":
@@ -258,6 +267,8 @@ def main() -> int:
         result = run_regime_memory(Lake(args.lake), limit=args.limit)
     elif args.command == "failure-replay":
         result = run_failure_replay(Lake(args.lake), limit=args.limit)
+    elif args.command == "research-lineage":
+        result = run_lineage(Lake(args.lake), limit=args.limit)
     elif args.command == "research-budget":
         lake = Lake(args.lake)
         anchor = lake.verify()
@@ -322,6 +333,11 @@ def main() -> int:
             if args.forward_certificates:
                 print(
                     json.dumps(consume_forward(lake, args.spool, stream=args.stream, key=key)),
+                    flush=True,
+                )
+            if args.yield_certificates:
+                print(
+                    json.dumps(consume_yield(lake, args.spool, stream=args.stream, key=key)),
                     flush=True,
                 )
             count += 1

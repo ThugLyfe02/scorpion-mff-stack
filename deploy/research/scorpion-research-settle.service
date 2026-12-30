@@ -19,6 +19,7 @@ ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops capital-preserva
 ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops research-frontier --lake /var/lib/scorpion-research/evidence.sqlite
 ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops regime-memory --lake /var/lib/scorpion-research/evidence.sqlite
 ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops failure-replay --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops research-lineage --lake /var/lib/scorpion-research/evidence.sqlite
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
