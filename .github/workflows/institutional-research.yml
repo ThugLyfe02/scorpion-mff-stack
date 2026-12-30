@@ -6,6 +6,7 @@ on:
       - 'vendor/**'
       - '.gitmodules'
       - 'tests/test_institutional*.py'
+      - 'tests/test_research_health_contract.py'
       - 'pytest.ini'
       - '.github/workflows/institutional-research.yml'
   workflow_dispatch:

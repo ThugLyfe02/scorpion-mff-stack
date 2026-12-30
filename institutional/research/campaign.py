@@ -110,6 +110,8 @@ def main():
     p.add_argument("--plan", required=True)
     p.add_argument("--key-file", required=True)
     p.add_argument("--verify-gs", action="store_true")
+    p.add_argument("--health-key-file")
+    p.add_argument("--health-out")
     args = p.parse_args()
     root = private_directory(args.directory)
     k = scope_file(root, args.key_file)
@@ -117,8 +119,22 @@ def main():
         raise PermissionError("key file must be private")
     from .contracts import file_bytes
     key = file_bytes(k, 4096)
+    if bool(args.health_key_file) != bool(args.health_out):
+        raise ValueError("health key and output must be specified together")
+    transport_key = None
+    if args.health_key_file:
+        from .health_contract import private_file, seal
+        transport_key = private_file(scope_file(root,args.health_key_file),4096)
+        if transport_key == key or len(transport_key)<32:
+            raise PermissionError("use a separate transport credential")
+        health_path = scope_file(root,args.health_out)
+        if health_path.exists():
+            raise FileExistsError("health output already exists")
     # Output is limited to aggregate research health. Detailed bundle stays on disk.
-    print(json.dumps(execute(root, load_json(scope_file(root, args.plan)), key, verify_gs=args.verify_gs), indent=2))
+    health = execute(root, load_json(scope_file(root, args.plan)), key, verify_gs=args.verify_gs)
+    if transport_key is not None:
+        private_write(health_path,seal(health,transport_key,time.time_ns()))
+    print(json.dumps(health, indent=2))
 
 
 if __name__ == "__main__":

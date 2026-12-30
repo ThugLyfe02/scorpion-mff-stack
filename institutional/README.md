@@ -110,3 +110,13 @@ fictitious fills. Explicit capture gaps are not externally verified completeness
 Synthetic regression tests exercise all components and a 2,000-candidate screening
 run. No provider credentials, real market replay, authentic fills, profitability
 or operational throughput claims are made by the fixture.
+
+### Authenticated cross-system receipt
+
+To produce a portable health envelope, add
+`--health-key-file transport.key --health-out health.json` to the private campaign.
+The transport key must differ from the admission key. The signed envelope contains
+only receipt hash, status, count, issuer/time and explicit no-execution authority.
+The portable consumer verifies MAC, digest, strict schema, freshness, deduplication
+and rollback in a local inbox. Use private transport and an independently provisioned
+transport secret on each consumer. No automatic networking, orders or signal routing.
