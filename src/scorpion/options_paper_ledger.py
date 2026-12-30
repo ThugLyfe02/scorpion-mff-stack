@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import re
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -41,6 +42,15 @@ CREATE TABLE IF NOT EXISTS option_intents (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS option_stage_once
 ON option_intents(call_id, action) WHERE action IN ('ENTRY','DIP','REENTRY');
+CREATE TABLE IF NOT EXISTS option_screenshot_bindings (
+    intent_id TEXT PRIMARY KEY REFERENCES option_intents(intent_id),
+    evidence_sha256 TEXT NOT NULL UNIQUE, journal_head TEXT NOT NULL,
+    review_sha256 TEXT NOT NULL, source_deadline_ns INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS option_screenshot_dispatch_evidence (
+    intent_id TEXT PRIMARY KEY REFERENCES option_intents(intent_id),
+    quote_sha256 TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS option_opening_history (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
     history_sha256 TEXT NOT NULL, count INTEGER NOT NULL
@@ -215,54 +225,94 @@ class OptionPaperLedger:
     def prepare(self, intent: Intent) -> str:
         """Atomically reserve cost or confirmed long inventory for review."""
         with self._write() as db:
-            prior = db.execute(
-                "SELECT * FROM option_intents WHERE source_event=?", (intent.event_id,)
+            return self._prepare(db, intent)
+
+    def prepare_screenshot(
+        self, intent: Intent, *, symbol: str, equity_cents: int,
+        evidence_sha256: str, journal_head: str, review_sha256: str,
+        source_deadline_ns: int,
+    ) -> str:
+        """One transaction: freeze call budget, reserve risk and bind evidence.
+
+        The caller is the trusted screenshot admission service, not an upload
+        client. A tagged intent cannot be dispatched through the legacy route.
+        """
+        if intent.action != "ENTRY" or any(
+            not re.fullmatch(r"[a-f0-9]{64}", v)
+            for v in (evidence_sha256, journal_head, review_sha256)
+        ) or type(source_deadline_ns) is not int or not 0 < source_deadline_ns < 2**63:
+            raise ValueError("screenshot reservation scope")
+        validate_symbol(symbol)
+        budget = _amount(equity_cents, positive=True)*2//100
+        if not budget:
+            raise ValueError("zero call budget")
+        with self._write() as db:
+            # Never retroactively retag a legacy intent, even if the economics match.
+            existing = db.execute(
+                "SELECT 1 FROM option_intents WHERE intent_id=?", (intent.identity,),
             ).fetchone()
-            if prior is not None:
-                if tuple(prior[k] for k in (
-                    "call_id", "action", "qty", "limit_cents", "fee_cents",
-                )) != (intent.call_id, intent.action, intent.quantity, intent.premium_cents,
-                       intent.max_fee_cents_per_contract):
-                    raise ValueError("event economics conflict")
-                return intent.identity
-            call = db.execute(
-                "SELECT * FROM option_calls WHERE call_id=?", (intent.call_id,)
-            ).fetchone()
-            if call is None:
-                raise ValueError("unregistered call")
-            rows = db.execute("SELECT * FROM option_intents").fetchall()
-            if any(r["state"] == "UNKNOWN" for r in rows):
-                raise ValueError("unknown broker outcome; reconcile before new proposals")
-            group = [r for r in rows if r["call_id"] == intent.call_id]
-            if intent.buy:
-                if any(r["action"] == intent.action for r in group):
-                    raise ValueError("stage already used")
-                if intent.action != "ENTRY" and not any(
-                    r["action"] == "ENTRY" and r["filled"] > 0 for r in group
-                ):
-                    raise ValueError("initial fill required")
-                cost = intent.quantity * intent.unit_cost
-                cap = call["budget_cents"] * _BUY_STAGES[intent.action] // 100
-                if (cost > cap
-                        or cost + sum(self._reserve(r) for r in group) > call["budget_cents"]
-                        or cost + sum(self._reserve(r) for r in rows) > self.portfolio_cap_cents):
-                    raise ValueError("option reservation exceeds cap")
-            else:
-                # Sell availability excludes all working closing orders.
-                purchased = sum(r["filled"] for r in group if r["action"] in _BUY_STAGES)
-                sold_or_reserved = sum(
-                    r["filled"] if r["state"] in _TERMINAL else r["qty"]
-                    for r in group if r["action"] in _SELL_STAGES
-                )
-                if intent.quantity > purchased - sold_or_reserved:
-                    raise ValueError("insufficient confirmed unreserved long inventory")
-            db.execute(
-                """INSERT INTO option_intents
-                (intent_id,source_event,call_id,action,qty,limit_cents,fee_cents)
-                VALUES (?,?,?,?,?,?,?)""",
-                (intent.identity, intent.event_id, intent.call_id, intent.action,
-                 intent.quantity, intent.premium_cents, intent.max_fee_cents_per_contract),
+            if existing is not None:
+                raise ValueError("screenshot intent already consumed")
+            db.execute("INSERT OR IGNORE INTO option_calls VALUES (?,?,?)",
+                       (intent.call_id, symbol, budget))
+            row = db.execute("SELECT * FROM option_calls WHERE call_id=?",
+                             (intent.call_id,)).fetchone()
+            if (row["symbol"], row["budget_cents"]) != (symbol, budget):
+                raise ValueError("call generation conflict")
+            client_id = self._prepare(db, intent)
+            db.execute("INSERT INTO option_screenshot_bindings VALUES (?,?,?,?,?)",
+                       (client_id, evidence_sha256, journal_head, review_sha256, source_deadline_ns))
+        return client_id
+
+    def _prepare(self, db: sqlite3.Connection, intent: Intent) -> str:
+        prior = db.execute(
+            "SELECT * FROM option_intents WHERE source_event=?", (intent.event_id,)
+        ).fetchone()
+        if prior is not None:
+            if tuple(prior[k] for k in (
+                "call_id", "action", "qty", "limit_cents", "fee_cents",
+            )) != (intent.call_id, intent.action, intent.quantity, intent.premium_cents,
+                   intent.max_fee_cents_per_contract):
+                raise ValueError("event economics conflict")
+            return intent.identity
+        call = db.execute(
+            "SELECT * FROM option_calls WHERE call_id=?", (intent.call_id,)
+        ).fetchone()
+        if call is None:
+            raise ValueError("unregistered call")
+        rows = db.execute("SELECT * FROM option_intents").fetchall()
+        if any(r["state"] == "UNKNOWN" for r in rows):
+            raise ValueError("unknown broker outcome; reconcile before new proposals")
+        group = [r for r in rows if r["call_id"] == intent.call_id]
+        if intent.buy:
+            if any(r["action"] == intent.action for r in group):
+                raise ValueError("stage already used")
+            if intent.action != "ENTRY" and not any(
+                r["action"] == "ENTRY" and r["filled"] > 0 for r in group
+            ):
+                raise ValueError("initial fill required")
+            cost = intent.quantity * intent.unit_cost
+            cap = call["budget_cents"] * _BUY_STAGES[intent.action] // 100
+            if (cost > cap
+                    or cost + sum(self._reserve(r) for r in group) > call["budget_cents"]
+                    or cost + sum(self._reserve(r) for r in rows) > self.portfolio_cap_cents):
+                raise ValueError("option reservation exceeds cap")
+        else:
+            # Sell availability excludes all working closing orders.
+            purchased = sum(r["filled"] for r in group if r["action"] in _BUY_STAGES)
+            sold_or_reserved = sum(
+                r["filled"] if r["state"] in _TERMINAL else r["qty"]
+                for r in group if r["action"] in _SELL_STAGES
             )
+            if intent.quantity > purchased - sold_or_reserved:
+                raise ValueError("insufficient confirmed unreserved long inventory")
+        db.execute(
+            """INSERT INTO option_intents
+            (intent_id,source_event,call_id,action,qty,limit_cents,fee_cents)
+            VALUES (?,?,?,?,?,?,?)""",
+            (intent.identity, intent.event_id, intent.call_id, intent.action,
+             intent.quantity, intent.premium_cents, intent.max_fee_cents_per_contract),
+        )
         return intent.identity
 
     def review(self, client_id: str, receipt_ref: str) -> None:
@@ -334,6 +384,25 @@ class OptionPaperLedger:
             )
         return True
 
+    def expire_unclaimed_screenshots(self, *, now_ns: int | None = None) -> int:
+        """Release only expired, never-dispatched reservations; retain identity.
+
+        A claimed/UNKNOWN order is never released by a local timeout. This
+        operation serializes with claim_dispatch on the same ledger.
+        """
+        clock = time.time_ns() if now_ns is None else now_ns
+        if type(clock) is not int or not 0 < clock < 2**63:
+            raise ValueError("invalid expiry clock")
+        with self._write() as db:
+            result = db.execute(
+                """UPDATE option_intents SET state='EXPIRED'
+                WHERE state IN ('PREPARED','REVIEWED') AND broker_id IS NULL AND filled=0
+                AND intent_id IN (SELECT intent_id FROM option_screenshot_bindings
+                                  WHERE source_deadline_ns<=?)
+                AND intent_id NOT IN (SELECT intent_id FROM option_dispatch_claims)""", (clock,),
+            )
+            return result.rowcount
+
     def summary(self) -> dict[str, int]:
         with closing(self._connect()) as db:
             rows = db.execute("SELECT * FROM option_intents").fetchall()
@@ -346,10 +415,17 @@ class OptionPaperLedger:
 
     @staticmethod
     def _execution_rows(db: sqlite3.Connection) -> tuple[dict[str, object], ...]:
-        return tuple(dict(row) for row in db.execute(
+        rows = tuple(dict(row) for row in db.execute(
             """SELECT i.*, c.symbol FROM option_intents i JOIN option_calls c
             USING(call_id) ORDER BY i.intent_id"""
         ))
+        bindings = {row["intent_id"]: dict(row) for row in db.execute(
+            "SELECT * FROM option_screenshot_bindings"
+        )}
+        for row in rows:
+            if row["intent_id"] in bindings:
+                row["screenshot_binding"] = bindings[row["intent_id"]]
+        return rows
 
     @staticmethod
     def _history(db: sqlite3.Connection) -> tuple[str, int]:
@@ -389,6 +465,7 @@ class OptionPaperLedger:
 
     def claim_dispatch(
         self, client_id: str, operation: str, book_sha256: str, permit_sha256: str,
+        *, screenshot_quote_sha256: str | None = None,
     ) -> None:
         """Persist ambiguity BEFORE transport. A claimed operation is never retried."""
         if operation not in ("SUBMIT", "CANCEL"):
@@ -412,8 +489,17 @@ class OptionPaperLedger:
                 (client_id, operation),
             ).fetchone():
                 raise ValueError("dispatch already claimed")
+            tagged = "screenshot_binding" in row and operation == "SUBMIT"
+            if tagged != (screenshot_quote_sha256 is not None):
+                raise ValueError("screenshot dispatch proof required only for tagged submission")
+            if screenshot_quote_sha256 is not None:
+                if not re.fullmatch(r"[a-f0-9]{64}", screenshot_quote_sha256):
+                    raise ValueError("invalid screenshot quote commitment")
+                db.execute("INSERT INTO option_screenshot_dispatch_evidence VALUES (?,?)",
+                           (client_id, screenshot_quote_sha256))
             db.execute("INSERT OR IGNORE INTO option_opening_history VALUES (1,?,?)", history)
             db.execute("INSERT INTO option_dispatch_claims VALUES (?,?,?)",
                        (client_id, operation, permit_sha256))
             db.execute("UPDATE option_intents SET state='UNKNOWN' WHERE intent_id=?",
                        (client_id,))
+

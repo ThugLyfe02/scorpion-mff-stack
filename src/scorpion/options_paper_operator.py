@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import stat
 from datetime import datetime
 from pathlib import Path
@@ -27,8 +28,11 @@ def _existing_private(path: Path) -> None:
 
 
 def _private_json(path: Path) -> object:
-    _existing_private(path)
-    with path.open("rb") as handle:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) & 0o077:
+            raise ValueError("existing private regular file required")
         raw = handle.read(16_385)
     if len(raw) > 16_384:
         raise ValueError("permit exceeds byte bound")
@@ -73,7 +77,8 @@ def load_history_approval(path: Path) -> HistoryApproval:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "operation", choices=("review-view", "admit-history", "dispatch", "reconcile"),
+        "operation", choices=("review-view", "admit-history", "dispatch", "reconcile",
+                              "expire-unclaimed-screenshots", "screenshot-observatory"),
     )
     parser.add_argument("--ledger", type=Path, required=True)
     parser.add_argument("--account-pin", required=True)
@@ -83,6 +88,8 @@ def main() -> int:
     parser.add_argument("--permit", type=Path)
     parser.add_argument("--client-id")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--screenshot-journal", type=Path)
+    parser.add_argument("--screenshot-quote", type=Path)
     args = parser.parse_args()
     try:
         _existing_private(args.ledger)
@@ -93,6 +100,20 @@ def main() -> int:
         if args.latch.resolve() == args.ledger.resolve():
             raise ValueError("separate latch file required")
         latch = NoTradeSafetyLatch(args.latch)
+        if args.operation == "expire-unclaimed-screenshots":
+            if args.screenshot_journal is not None or args.screenshot_quote is not None:
+                raise ValueError("expiry operation does not accept quote inputs")
+            count = ledger.expire_unclaimed_screenshots()
+            print(canonical_json({"status": "UNCLAIMED_EXPIRY_PROCESSED", "count": count,
+                                  "authorizes_orders": False}))
+            return 0
+        if args.operation == "screenshot-observatory":
+            if args.out is None:
+                raise ValueError("private observatory output required")
+            from .screenshot_execution_observatory import report
+
+            publish_private_artifact(args.out, canonical_json(report(ledger)).encode())
+            return 0
         if args.operation == "review-view":
             if args.out is None:
                 raise ValueError("private review output required")
@@ -109,8 +130,25 @@ def main() -> int:
             return 0
         if args.reviewer_public_key is None:
             raise ValueError("independently provisioned reviewer key required")
+        gate = None
+        if args.screenshot_journal is not None or args.screenshot_quote is not None:
+            if (args.operation != "dispatch" or args.screenshot_journal is None
+                    or args.screenshot_quote is None):
+                raise ValueError("paired screenshot gate inputs required for dispatch")
+            from .screenshot_dispatch_gate import ScreenshotDispatchGate
+
+            _existing_private(args.screenshot_journal)
+            quote_path = args.screenshot_quote
+
+            def read_quote() -> dict[str, object]:
+                data = _private_json(quote_path)
+                if not isinstance(data, dict):
+                    raise ValueError("signed screenshot quote required")
+                return data
+
+            gate = ScreenshotDispatchGate(args.screenshot_journal, read_quote)
         execution = OptionsPaperExecution(
-            ledger, bytes.fromhex(args.reviewer_public_key), latch=latch,
+            ledger, bytes.fromhex(args.reviewer_public_key), latch=latch, screenshot_gate=gate,
         )
         if args.operation == "admit-history":
             if args.permit is None:
@@ -135,3 +173,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

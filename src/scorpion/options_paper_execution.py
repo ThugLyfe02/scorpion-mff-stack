@@ -9,9 +9,11 @@ import json
 import re
 import time
 import urllib.request
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from .config import MARKET_TZ
@@ -31,6 +33,9 @@ from .options_paper_probe import (
 from .paper_storage_safety import require_paper_storage_runtime
 from .provenance import canonical_json, stable_hash
 from .session_calendar import session_hours
+
+if TYPE_CHECKING:
+    from .screenshot_dispatch_gate import FreshProof, ScreenshotDispatchGate
 
 OPTIONS_EXECUTION_COMPONENT = "options-king-paper-exec"
 _BUYS = frozenset({"ENTRY", "DIP", "REENTRY"})
@@ -110,6 +115,7 @@ class OptionsPaperExecution:
     def __init__(
         self, ledger: OptionPaperLedger, reviewer_key: bytes, *,
         latch: NoTradeSafetyLatch, transport: Transport = _send,
+        screenshot_gate: ScreenshotDispatchGate | None = None,
     ) -> None:
         if len(reviewer_key) != 32:
             raise PaperProbeError("reviewer public key required")
@@ -120,6 +126,7 @@ class OptionsPaperExecution:
         self._latch = latch
         self._probe = OptionsPaperProbe(ledger.account, transport=transport)
         self._transport = transport
+        self._screenshot_gate = screenshot_gate
 
     def _require_latch(self, expected: str) -> None:
         state = self._latch.state(OPTIONS_EXECUTION_COMPONENT)
@@ -261,6 +268,9 @@ class OptionsPaperExecution:
         if row is None:
             raise PaperProbeError("unknown dispatch order")
         submit = permit.operation == "SUBMIT"
+        tagged = submit and "screenshot_binding" in row
+        if tagged and self._screenshot_gate is None:
+            raise PaperProbeError("screenshot final gate is required")
         buy = row["action"] in _BUYS
         if row["state"] not in (("REVIEWED",) if submit else _OPEN):
             raise PaperProbeError("dispatch state refused")
@@ -297,16 +307,39 @@ class OptionsPaperExecution:
             except ValueError:
                 raise PaperProbeError("broker cancellation identity refused") from None
             path, method, payload = "/v2/orders/" + broker_id, "DELETE", None
-        self._require_latch(permit.safety_sha256)
-        self.ledger.claim_dispatch(permit.client_id, permit.operation, commitment, permit_hash)
-        # If the claim took too long, do not send; remain UNKNOWN for external review.
-        permit.verify(self._reviewer_key, datetime.now(UTC))
-        self._require_latch(permit.safety_sha256)
-        try:
-            self._mutate(method, path, payload)
-        except Exception:
-            raise PaperProbeError("mutation outcome uncertain; reconcile independently") from None
+        # A tagged entry uses the same signed permit and durable claim, plus
+        # an independent quote obtained after all slow broker reconciliation.
+        from contextlib import AbstractContextManager
+
+        gate: AbstractContextManager[FreshProof | None] = nullcontext(None)
+        if tagged:
+            assert self._screenshot_gate is not None
+            gate = self._screenshot_gate.prove(row)
+        with gate as proof:
+            permit.verify(self._reviewer_key, datetime.now(UTC))
+            self._require_latch(permit.safety_sha256)
+            if proof is not None:
+                proof.require_fresh()
+            if proof is None:
+                self.ledger.claim_dispatch(
+                    permit.client_id, permit.operation, commitment, permit_hash,
+                )
+            else:
+                self.ledger.claim_dispatch(
+                    permit.client_id, permit.operation, commitment, permit_hash,
+                    screenshot_quote_sha256=proof.quote_sha256,
+                )
+            # If the claim took too long, do not send; remain UNKNOWN for review.
+            permit.verify(self._reviewer_key, datetime.now(UTC))
+            self._require_latch(permit.safety_sha256)
+            if proof is not None:
+                proof.require_fresh()
+            try:
+                self._mutate(method, path, payload)
+            except Exception:
+                raise PaperProbeError("mutation outcome uncertain; reconcile independently") from None
 
     def reconcile(self, client_id: str) -> bool:
         """No automatic resend, even if the provider returns 404."""
         return self.ledger.observe(self._probe.order(client_id))
+

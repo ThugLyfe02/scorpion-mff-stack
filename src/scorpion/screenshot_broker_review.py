@@ -1,7 +1,7 @@
-"""Exact screenshot-to-broker review handoff, read-only by construction.
+"""Exact screenshot-to-broker review handoff and optional paper reservation.
 
 The existing independent options dispatcher owns all execution authority.
-This module does not write its ledger, approve a permit, or submit an order.
+Optional reservation writes the existing ledger; this never approves or submits an order.
 """
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from .institutional_asset_journal import _scan
 from .institutional_filings import MAX_NS
 from .market_asset_memory import _connect
 from .market_intelligence_assets import digest, integer
-from .options_paper_ledger import Intent, validate_symbol
+from .options_paper_ledger import Intent, OptionPaperLedger, validate_symbol
 from .options_paper_probe import OptionsPaperProbe
 from .paper_artifact_io import publish_private_artifact
 from .provenance import canonical_json, stable_hash
@@ -51,12 +51,13 @@ def prepare_review(
     path: Path, expected_head: str, evidence_sha256: str, *, probe: OptionsPaperProbe,
     pinned_account: str, max_fee_cents_per_contract: int,
     clock_ns: Callable[[], int] = time.time_ns,
+    ledger: OptionPaperLedger | None = None,
 ) -> dict[str, Any]:
     """Resolve a committed, fresh external screenshot to exact broker economics.
 
     Independently re-read account and deliverable metadata. The external head
     lease must be checked again by any downstream operator; this report is
-    deliberately not a permit, and nothing in this module reserves money.
+    deliberately not a permit. Optional reservation is bounded paper exposure only.
     """
     digest(expected_head)
     pin = digest(evidence_sha256)
@@ -119,7 +120,30 @@ def prepare_review(
               "status": "REQUIRES_INDEPENDENT_REVIEW_AND_RESERVATION",
               "portfolio_reservation_verified": False, "expected_alpha_verified": False,
               "authorizes_orders": False, "authorizes_live_trading": False}
-    return {**result, "report_sha256": stable_hash(result)}
+    report = {**result, "report_sha256": stable_hash(result)}
+    if ledger is None:
+        return report
+    if ledger.account != pinned_account or ledger.path.resolve() == path.resolve():
+        raise ValueError("separate pinned paper ledger required")
+    # Revalidate the institutional head under a write lock before reserving.
+    # Shared journal -> order ledger is the sole lock ordering.
+    with closing(_connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        _scan(db, expected_head)
+        if integer(clock_ns(), now, MAX_NS) >= candidate["expires_ns"]:
+            raise ValueError("candidate expired before reservation")
+        client_id = ledger.prepare_screenshot(
+            intent, symbol=symbol, equity_cents=equity_cents,
+            evidence_sha256=pin, journal_head=expected_head,
+            review_sha256=report["report_sha256"],
+            source_deadline_ns=min(policy["expires_ns"],
+                                   row["source_ns"]+policy["max_source_age_ns"]),
+        )
+    reservation = {"schema": "scorpion.screenshot-paper-reservation.v1",
+                   "authority": "REVIEW_ONLY", "review": report, "client_id": client_id,
+                   "portfolio_reservation_verified": True, "authorizes_orders": False,
+                   "authorizes_live_trading": False}
+    return {**reservation, "report_sha256": stable_hash(reservation)}
 
 
 def main() -> int:
@@ -129,14 +153,28 @@ def main() -> int:
     parser.add_argument("--evidence", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--max-fee-cents", type=int, required=True)
+    parser.add_argument("--reserve-ledger", type=Path)
+    parser.add_argument("--portfolio-cap-cents", type=int)
     args = parser.parse_args()
     account = os.environ.get("SCORPION_OPTIONS_ALPACA_PAPER_ACCOUNT", "")
     if not account:
         parser.error("dedicated paper account pin required in environment")
     try:
+        ledger = None
+        if args.reserve_ledger is not None:
+            from .options_paper_operator import _existing_private
+            from .paper_storage_safety import require_paper_storage_runtime
+
+            _existing_private(args.reserve_ledger)
+            require_paper_storage_runtime()
+            if args.portfolio_cap_cents is None:
+                raise ValueError("pinned portfolio cap required")
+            ledger = OptionPaperLedger(args.reserve_ledger, account, args.portfolio_cap_cents)
+        elif args.portfolio_cap_cents is not None:
+            raise ValueError("portfolio cap without ledger")
         report = prepare_review(
             args.journal, args.head, args.evidence, probe=OptionsPaperProbe(account),
-            pinned_account=account, max_fee_cents_per_contract=args.max_fee_cents,
+            pinned_account=account, max_fee_cents_per_contract=args.max_fee_cents, ledger=ledger,
         )
         publish_private_artifact(args.output, canonical_json(report).encode())
     except (ValueError, OSError):
@@ -147,3 +185,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
