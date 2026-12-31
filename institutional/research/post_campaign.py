@@ -40,6 +40,10 @@ def qualify(*,bundle,completion,authority_key,broker_export,broker_key,intents,a
         raise PermissionError("candidate was not selected in sealed campaign")
     if bundle["components"]["examiner"]["passed"] is not True:
         raise PermissionError("adversarial verification failed")
+    from .immune import assess
+    immune=assess(bundle)
+    if immune["findings"]:
+        raise PermissionError("campaign withheld by epistemic immune checks")
     result=reconcile(intents,broker_export,broker_key,expected_account=account,expected_campaign=receipt,
                      now_ns=now_ns,max_age_ns=max_age_ns)
     if not result["fills"]:
@@ -49,8 +53,10 @@ def qualify(*,bundle,completion,authority_key,broker_export,broker_key,intents,a
         raise PermissionError("review is not bound to selected campaign/candidate")
     # The signed independent review attests prospective verification; its claim
     # is not a substitute for actual broker/capture evidence. Promotion stays blocked.
+    from .execution_calibration import calibrate
+    calibration=calibrate(intents,broker_export,broker_key,account=account,campaign=receipt,now_ns=now_ns,max_age_ns=max_age_ns)
     proposal=registry.propose(review,review_key,candidate,now_ns=now_ns,max_age_ns=max_age_ns)
-    return {"paper_reconciliation":result,"proposal":proposal,"signed_rsi_packet":export_rsi(proposal,proposal_key),
+    return {"epistemic_assessment":immune,"paper_calibration":calibration,"paper_reconciliation":result,"proposal":proposal,"signed_rsi_packet":export_rsi(proposal,proposal_key),
             "execution_authority":False,"promotion":"BLOCKED"}
 
 

@@ -126,7 +126,7 @@ class FrontierTests(unittest.TestCase):
         self.addCleanup(srv.server_close);self.addCleanup(srv.shutdown)
         client=AuthorityClient(f"http://127.0.0.1:{srv.server_port}","worker",self.worker,self.signer.public_key())
         health=execute(self.root,f.plan(),KEY,now_ns=END,native_delay_ns=1,authority=client,verify_gs=True)
-        self.assertEqual(health["component_count"],7)
+        self.assertEqual(health["component_count"],8)
         self.assertFalse(health["execution_authority"])
         files=list(self.root.glob("*.authority.json"))
         self.assertEqual(len(files),1)

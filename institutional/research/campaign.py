@@ -100,8 +100,14 @@ def execute(root, plan, key, *, now_ns=None, verify_gs=False, native_delay_ns=No
     if verify_gs:
         from .gs_validation import verify_training
         gs_check = verify_training(rows, stream, protocol)
+    from .frontier import counterfactual_atlas,interaction_observatory,market_panel,seal
+    # Freeze all diagnostic inputs to the training partition. No reselection.
+    diagnostics = seal({"atlas":counterfactual_atlas(rows,stream,selected,protocol) if board["selected"] else None,
+                        "interactions":interaction_observatory(rows,stream,candidates,protocol),
+                        "regime_liquidity":market_panel(rows,streams or (stream,),grid,max_age_ns=protocol.max_age_ns)
+                            if grid and len(grid)*max(1,len(streams))<=100000 else None})
     bundle = compile_bundle(enrollment=enrollment, admission=admission, tournament=board,
-                            dependency=dependency, risk=risk, decay=decay, examiner=examination, gs_check=gs_check)
+                            dependency=dependency, risk=risk, decay=decay, examiner=examination, gs_check=gs_check, frontier=diagnostics)
     if ticket:
         from institutional.evidence import digest
         bundle["independent_enrollment_ticket"] = ticket

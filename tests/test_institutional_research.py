@@ -259,7 +259,7 @@ class ResearchTests(unittest.TestCase):
 
     def test_full_campaign_and_redacted_health(self):
         health=execute(self.root,self.f.plan(),KEY,now_ns=END)
-        self.assertEqual(health["component_count"],6)
+        self.assertEqual(health["component_count"],7)
         self.assertNotIn("SYNTH_A",json.dumps(health))
         self.assertFalse(health["execution_authority"])
         registry=Registry(self.root/"research-registry.sqlite")

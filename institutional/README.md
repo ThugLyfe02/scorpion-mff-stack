@@ -266,3 +266,41 @@ were used in the native synthetic end-to-end test.
   data are included in tests. ArcticDB production use requires legal
   clearance for the specific pinned release or an authorized alternative;
   Goldman Marquee data requires separately granted credentials/rights.
+
+### Compounding research frontier
+
+The campaign now seals training-only execution counterfactual comparisons,
+matched strategy interaction diagnostics, causal-clock volatility regime
+transitions, and cross-asset spread-change lead/lag diagnostics. No results
+alter the selected candidate, and withheld cases are not scored as zero.
+The depth data remain observational; replay still uses top-of-book only.
+The fixed cohort of up to 32 lexically ordered candidates avoids selecting
+correlations from the best performers. Correlations are not causality.
+
+Post-campaign closure runs the epistemic integrity assessment, rejecting
+capture gaps, failed adversarial examination, and invalid component roots.
+It computes paper cost diagnostics only from independently signed and
+reconciled broker evidence. Quantity-weighted fill ratios and empirical
+cost quantiles are not exchange margin, live execution guarantees or
+contract-multiplier normalized returns. The upper envelope of independently
+reviewed cohorts is withheld until the minimum cohort count is met.
+
+Private memory CLI: `python -m institutional.research.intelligence_memory
+--directory PRIVATE --keys roles.json append --review signed.json --report report.json
+--max-age-ns 86400000000000`. The keys config maps campaign, paper-calibration,
+quarantine, and release to distinct raw Ed25519 public-key files. The
+review payload binds subject, evidence receipt, observation timestamp,
+disposition, and prior quarantine receipt (null except release). All
+records are append-only; pin the head externally and use `audit
+--expected-root HASH` before relying on the database. A signed review
+is an operator attestation, not independent proof of vendor completeness.
+`snapshot --subject HASH --cutoff-ns NS --output snapshot.json` excludes
+future evidence and suppresses quarantined subject details.
+`execution_calibration.adaptive_history` pools quantities across distinct
+reviewed campaign cohorts, excludes quarantined campaigns at cutoff, and
+never grants live authority. `research_allocator.allocate_from_memory`
+solves an exact bounded two-resource budget with conflict groups using
+operator-declared utility; it requires a reviewed unquarantined reference
+and never initiates experiments or paid data requests. Review evidence
+must be separately scoped to fixture versus external research in
+operator deployment; these APIs do not make an external completeness claim.

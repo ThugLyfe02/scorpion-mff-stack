@@ -91,11 +91,12 @@ class Registry:
         return value
 
 
-def compile_bundle(*, enrollment, admission, tournament, dependency, risk, decay, examiner, gs_check=None):
+def compile_bundle(*, enrollment, admission, tournament, dependency, risk, decay, examiner, gs_check=None, frontier=None):
     """Bind independent results to a research-only, content-addressed artifact."""
     sha(enrollment)
     components = {"admission": admission, "tournament": tournament, "dependency": dependency,
                   "risk": risk, "decay": decay, "examiner": examiner, "gs_check": gs_check}
+    if frontier is not None: components["frontier"] = frontier
     for name, report in components.items():
         if report is None:
             continue
