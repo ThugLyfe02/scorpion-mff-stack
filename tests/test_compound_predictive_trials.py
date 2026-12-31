@@ -8,10 +8,10 @@ from test_compound_registered_evidence import P, event, pulses, quote, reg
 from scorpion.compound import calibration_observatory as calibration
 from scorpion.compound import capital_preservation as preservation
 from scorpion.compound import decision_attribution as attribution
+from scorpion.compound import direction_replication, research_admission, research_lineage
 from scorpion.compound import predictive_health as health
 from scorpion.compound import predictive_model as model
 from scorpion.compound import predictive_trials as trials
-from scorpion.compound import research_lineage
 from scorpion.compound.evidence_room import inventory
 from scorpion.compound.ledger import IntegrityError, Lake
 from scorpion.compound.registered import settle
@@ -137,6 +137,10 @@ def test_actual_ledger_prospective_receipts_and_late_miss(tmp_path, monkeypatch)
     replay(lake, windows, 4, "train")
     settle(lake, rid, now=close)
     holdout, windows, close = register(lake, T + timedelta(days=6), 2, 4)
+    gateway = research_admission.run_due(
+        lake, family="prediction", now=windows[0][0] - timedelta(seconds=30)
+    )
+    assert gateway["results"][0]["status"] == "FROZEN"
     plan = trials.freeze(lake, holdout, now=windows[0][0] - timedelta(seconds=30))
     assert plan["status"] == "FROZEN"
     assert plan["discovery"]["model"]["name"] == "CONTEXT_CALIBRATION"
@@ -195,6 +199,16 @@ def test_actual_ledger_prospective_receipts_and_late_miss(tmp_path, monkeypatch)
     assert sum(b["forecast_count"] for b in all_rows["bins"]) == 7
     assert calibration.audit(lake, holdout, now=close + timedelta(seconds=10)) == calibrated
     assert inventory(lake)["calibration_observatory"]["receipts"] == 7
+    verified = direction_replication.run_due(lake, now=close + timedelta(seconds=11))
+    assert verified["created"][0]["status"] == "ARITHMETIC_REPRODUCED"
+    assert direction_replication.run_due(lake, now=close + timedelta(seconds=12))["created"] == []
+    evidence = inventory(lake)
+    assert evidence["direction_arithmetic_replication"]["arithmetically_reproduced"] == 1
+    assert evidence["research_admission"]["governed_plans"] == 1
+    assert any(
+        x["reason"] == "direction_gates:coverage"
+        for x in evidence["research_admission"]["failure_memory"]
+    )
     assert len(research_lineage.run_due(lake)["audits"]) == 1
     assert research_lineage.run_due(lake)["audits"] == []
     assert inventory(lake)["research_lineage"]["unique_holdout_registrations"] == 1
@@ -330,15 +344,14 @@ def test_settlement_uses_one_durable_lake():
     ]
     assert {c[1] for c in commands} == {
         "settle-due",
-        "execution-trials",
-        "execution-genome",
+        "research-admission",
+        "direction-replication",
         "execution-truth",
         "capacity-observatory",
         "research-frontier",
         "regime-memory",
         "failure-replay",
         "research-lineage",
-        "predictive-trials",
         "calibration-observatory",
         "predictive-health",
         "decision-attribution",

@@ -21,9 +21,8 @@ from .capture_exchange import consume_captures
 from .certification import CampaignRequirements, certify_campaign
 from .decision_attribution import run_due as run_decision_attribution
 from .deployment import file_hash, publish_bundle, read_health, run_campaign_service, verify_bundle
+from .direction_replication import run_due as run_direction_replication
 from .evidence_room import publish_inventory
-from .execution_genome import run_due as run_execution_genome
-from .execution_trials import run_due as run_execution_trials
 from .execution_truth import run_due as run_execution_truth
 from .failure_replay import run_due as run_failure_replay
 from .forward_exchange import consume_forward
@@ -31,9 +30,12 @@ from .ledger import Lake, digest
 from .live_quotes import QuoteFeedPolicy, run_databento
 from .predictive_health import run_due as run_predictive_health
 from .predictive_trials import emit_pending
-from .predictive_trials import run_due as run_predictive_trials
 from .regime_memory import run_due as run_regime_memory
 from .registered import register, settle, settle_due
+from .research_admission import inventory as admission_inventory
+from .research_admission import marginal_priority
+from .research_admission import relevant as admission_relevant
+from .research_admission import run_due as run_admission
 from .research_frontier import budget_plan
 from .research_frontier import inventory as research_inventory
 from .research_frontier import run_due as run_frontier
@@ -166,6 +168,8 @@ def main() -> int:
         "regime-memory",
         "failure-replay",
         "research-lineage",
+        "research-admission",
+        "direction-replication",
     ):
         command = sub.add_parser(name)
         command.add_argument("--lake", type=Path, required=True)
@@ -175,6 +179,10 @@ def main() -> int:
     budget.add_argument("--cost-estimates", type=Path, required=True)
     budget.add_argument("--budget-cents", type=int, required=True)
     budget.add_argument("--family-cap-cents", type=int, required=True)
+    novelty = sub.add_parser("research-novelty-budget")
+    novelty.add_argument("--lake", type=Path, required=True)
+    novelty.add_argument("--proposals", type=Path, required=True)
+    novelty.add_argument("--budget-cents", type=int, required=True)
     predictions = sub.add_parser("predictive-trials")
     predictions.add_argument("--lake", type=Path, required=True)
     predictions.add_argument("--limit", type=int, default=10)
@@ -243,9 +251,9 @@ def main() -> int:
     elif args.command == "settle-due":
         result = settle_due(Lake(args.lake), limit=args.limit)
     elif args.command == "execution-trials":
-        result = run_execution_trials(Lake(args.lake), limit=args.limit)
+        result = run_admission(Lake(args.lake), family="execution", limit=args.limit)
     elif args.command == "execution-genome":
-        result = run_execution_genome(Lake(args.lake), limit=args.limit)
+        result = run_admission(Lake(args.lake), family="genome", limit=args.limit)
     elif args.command == "execution-truth":
         result = run_execution_truth(Lake(args.lake), limit=args.limit)
     elif args.command == "calibration-observatory":
@@ -269,6 +277,19 @@ def main() -> int:
         result = run_failure_replay(Lake(args.lake), limit=args.limit)
     elif args.command == "research-lineage":
         result = run_lineage(Lake(args.lake), limit=args.limit)
+    elif args.command == "direction-replication":
+        result = run_direction_replication(Lake(args.lake), limit=args.limit)
+    elif args.command == "research-admission":
+        result = run_admission(Lake(args.lake), limit=args.limit)
+    elif args.command == "research-novelty-budget":
+        lake = Lake(args.lake)
+        anchor = lake.verify()
+        records = [r for r in lake.records(through=anchor[0]) if admission_relevant(r)]
+        result = marginal_priority(
+            admission_inventory(records),
+            json.loads(args.proposals.read_text()),
+            budget_cents=args.budget_cents,
+        )
     elif args.command == "research-budget":
         lake = Lake(args.lake)
         anchor = lake.verify()
@@ -280,7 +301,7 @@ def main() -> int:
             family_cap_cents=args.family_cap_cents,
         )
     elif args.command == "predictive-trials":
-        result = run_predictive_trials(Lake(args.lake), limit=args.limit)
+        result = run_admission(Lake(args.lake), family="prediction", limit=args.limit)
     elif args.command == "capital-preservation":
         result = run_capital_preservation(Lake(args.lake), limit=args.limit)
         # Detailed campaign reports are durable in the evidence room, not timer logs.

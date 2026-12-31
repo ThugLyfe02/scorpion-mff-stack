@@ -23,6 +23,8 @@ from .capital_preservation import SOURCE as PRESERVATION_SOURCE
 from .capital_preservation import inventory as preservation_inventory
 from .decision_attribution import SOURCE as ATTRIBUTION_SOURCE
 from .decision_attribution import inventory as attribution_inventory
+from .direction_replication import SOURCE as DIRECTION_REPLICATION_SOURCE
+from .direction_replication import inventory as direction_replication_inventory
 from .execution_genome import SOURCE as GENOME_SOURCE
 from .execution_genome import inventory as genome_inventory
 from .execution_trials import SOURCE as TRIAL_SOURCE
@@ -42,6 +44,8 @@ from .predictive_trials import inventory as prediction_inventory
 from .regime_memory import SOURCE as REGIME_MEMORY_SOURCE
 from .regime_memory import inventory as regime_memory_inventory
 from .registered import SOURCE
+from .research_admission import inventory as admission_inventory
+from .research_admission import relevant as admission_relevant
 from .research_frontier import SOURCE as FRONTIER_SOURCE
 from .research_frontier import inventory as frontier_inventory
 from .research_lineage import inventory as lineage_inventory
@@ -87,6 +91,8 @@ def inventory(
     forward_records: list[Record] = []
     yield_records: list[Record] = []
     lineage_records: list[Record] = []
+    admission_records: list[Record] = []
+    direction_replication_records: list[Record] = []
     source_receipts: dict[str, Counter[str]] = defaultdict(Counter)
     with lake.connection() as db:
         db.execute("BEGIN")
@@ -105,6 +111,10 @@ def inventory(
             p = b["payload"]
             counts[(kind, provenance)] += 1
             days[r.ingested[:10]][provenance] += 1
+            if b["source"] == DIRECTION_REPLICATION_SOURCE:
+                direction_replication_records.append(r)
+            if admission_relevant(r):
+                admission_records.append(r)
             if lineage_relevant(r):
                 lineage_records.append(r)
             if b["source"].startswith(YIELD_SOURCE):
@@ -260,6 +270,10 @@ def inventory(
         "forward_knowledge_imports": forward_inventory(forward_records),
         "cross_system_evidence_yield": yield_inventory(yield_records, forward_records),
         "research_lineage": lineage_inventory(lineage_records),
+        "research_admission": admission_inventory(admission_records),
+        "direction_arithmetic_replication": direction_replication_inventory(
+            prediction_records + direction_replication_records
+        ),
         "stock_review_projections": projections(projection_records),
         "historical_stock_capture_sessions": [
             {
