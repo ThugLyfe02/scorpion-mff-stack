@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "scorpion-databento-private": {
+      "command": "/opt/scorpion/venv/bin/python",
+      "args": ["-m", "scorpion.private_databento_mcp"]
+    }
+  }
+}

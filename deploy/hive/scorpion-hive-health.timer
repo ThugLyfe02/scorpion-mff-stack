@@ -1,0 +1,11 @@
+[Unit]
+Description=Regular HIVE capture heartbeat health check
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=15s
+AccuracySec=1s
+Unit=scorpion-hive-health.service
+
+[Install]
+WantedBy=timers.target

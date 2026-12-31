@@ -1,0 +1,32 @@
+[Unit]
+Description=Scorpion private read-only paper provider readiness (no execution)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=scorpion-readiness
+Group=scorpion-readiness
+UMask=0077
+StateDirectory=scorpion-private-paper-readiness
+StateDirectoryMode=0700
+LoadCredential=alpaca-key:/etc/scorpion/readiness/alpaca-key
+LoadCredential=alpaca-secret:/etc/scorpion/readiness/alpaca-secret
+LoadCredential=alpaca-account-pin:/etc/scorpion/readiness/alpaca-account-pin
+LoadCredential=databento-key:/etc/scorpion/readiness/databento-key
+ExecStart=/opt/scorpion/venv/bin/python -I -m scorpion.private_paper_readiness --state-dir /var/lib/scorpion-private-paper-readiness
+TimeoutStartSec=90
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+LockPersonality=yes
+RestrictSUIDSGID=yes
+MemoryMax=256M
+TasksMax=32

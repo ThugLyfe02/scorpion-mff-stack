@@ -1,0 +1,167 @@
+name: hive-fastlane
+
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hive-fastlane-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  synthetic-qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PYTHONPATH: src:tests
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.13'
+      - name: Run core offline regressions
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest -v \
+            test_hive_paper_audit \
+            test_hive_counterfactual \
+            test_hive_qualification \
+            test_hive_offline_review \
+            test_hive_replay_matrix \
+            test_hive_release_review \
+            test_hive_research_review \
+            test_hive_path_risk \
+            test_hive_fastlane_bundle \
+            test_hive_matched_benchmark \
+            test_hive_benchmark_review \
+            test_hive_reliability_review \
+            test_hive_lifecycle_modelcheck \
+            test_hive_cross_order_modelcheck \
+            test_hive_witness_archive \
+            test_hive_portfolio_conservation \
+            test_hive_release_capsule \
+            test_hive_fill_truth \
+            test_hive_release_evidence_index 2>&1 | tee hive-fastlane-tests.log
+      - name: Generate deterministic synthetic evidence
+        if: always()
+        run: python -m scorpion.hive_qualification > hive-fastlane-report.json
+      - name: Run bounded generated lifecycle matrix
+        if: always()
+        run: python -m scorpion.hive_replay_matrix > hive-replay-matrix.json
+      - name: Generate review-only qualification manifest
+        if: always()
+        env:
+          REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python -m scorpion.hive_release_review --revision "$REVIEW_REVISION" > hive-release-review.json
+      - name: Generate offline research and exposure review
+        if: always()
+        run: python -m scorpion.hive_research_review > hive-research-review.json
+      - name: Generate path risk review
+        if: always()
+        run: python -m scorpion.hive_path_risk > hive-path-risk.json
+      - name: Reproduce and reconcile the complete evidence bundle
+        if: always()
+        env:
+          REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python -m scorpion.hive_fastlane_bundle --directory . --revision "$REVIEW_REVISION" > hive-bundle.json
+      - name: Checkout immutable matched-workload baseline
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: b6024e392ff059deae08142b39132aa15144ad5b
+          path: .hive-baseline
+          persist-credentials: false
+      - name: Run same-runner paired revision benchmark
+        env:
+          REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python -m scorpion.hive_matched_benchmark --baseline .hive-baseline \
+            --candidate . --revision "$REVIEW_REVISION" > hive-matched-benchmark.json
+      - name: Independently recompute paired benchmark summary
+        env:
+          REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python -m scorpion.hive_benchmark_review --report hive-matched-benchmark.json \
+            --revision "$REVIEW_REVISION" > hive-benchmark-review.json
+      - name: Generate synthetic missing-observation reliability review
+        run: python -m scorpion.hive_reliability_review > hive-reliability-review.json
+      - name: Exhaustively check the bounded synthetic lifecycle language
+        if: always()
+        run: python -m scorpion.hive_lifecycle_modelcheck > hive-lifecycle-modelcheck.json
+      - name: Exhaustively qualify cross-order interleavings
+        if: always()
+        run: python -m scorpion.hive_cross_order_modelcheck > hive-cross-order-modelcheck.json
+      - name: Rehearse durable synthetic failure witness archive
+        if: always()
+        run: python -m scorpion.hive_witness_archive synthetic > hive-witness-archive-review.json
+      - name: Generate exact synthetic portfolio conservation review
+        if: always()
+        run: python -m scorpion.hive_portfolio_conservation > hive-portfolio-conservation.json
+      - name: Reconcile synthetic frozen-roster execution observations
+        if: always()
+        run: python -m scorpion.hive_fill_truth > hive-fill-truth.json
+      - name: Independently consolidate the complete release evidence index
+        if: always()
+        env:
+          REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python -m scorpion.hive_release_evidence_index --directory . \
+            --revision "$REVIEW_REVISION" > hive-release-evidence-index.json
+      - name: Seal and independently replay synthetic release capsule
+        env:
+          REVIEW_REVISION: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: bash
+        run: |
+          INDEX_PIN=$(python -c 'import json; print(json.load(open("hive-release-evidence-index.json"))["index_sha256"])')
+          python -m scorpion.hive_release_capsule seal --directory . --revision "$REVIEW_REVISION" \
+            --index-pin "$INDEX_PIN" > hive-release-capsule.json
+          CAPSULE_PIN=$(python -c 'import json; from scorpion.hive_fastlane_bundle import digest; print(digest(json.load(open("hive-release-capsule.json"))))')
+          python -m scorpion.hive_release_capsule verify --capsule hive-release-capsule.json \
+            --capsule-pin "$CAPSULE_PIN" > hive-release-capsule-replay.json
+          mkdir -p .hive-capsule-history
+          cp hive-release-capsule.json ".hive-capsule-history/$CAPSULE_PIN.json"
+          python -m scorpion.hive_release_capsule empty > .hive-capsule-history/genesis.json
+          GENESIS=$(python -c 'from scorpion.hive_release_capsule import GENESIS; print(GENESIS)')
+          python -m scorpion.hive_release_capsule append \
+            --history .hive-capsule-history/genesis.json --head "$GENESIS" \
+            --capsule hive-release-capsule.json --capsule-pin "$CAPSULE_PIN" > hive-release-history.json
+          HEAD_PIN=$(python -c 'import json; print(json.load(open("hive-release-history.json"))["head"])')
+          python -m scorpion.hive_release_capsule audit --history hive-release-history.json \
+            --head "$HEAD_PIN" --directory .hive-capsule-history > hive-release-history-audit.json
+      - name: Preserve diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: hive-fastlane-${{ github.run_attempt }}
+          path: |
+            hive-fastlane-tests.log
+            hive-fastlane-report.json
+            hive-replay-matrix.json
+            hive-release-review.json
+            hive-research-review.json
+            hive-path-risk.json
+            hive-bundle.json
+            hive-matched-benchmark.json
+            hive-benchmark-review.json
+            hive-reliability-review.json
+            hive-lifecycle-modelcheck.json
+            hive-cross-order-modelcheck.json
+            hive-witness-archive-review.json
+            hive-portfolio-conservation.json
+            hive-fill-truth.json
+            hive-release-evidence-index.json
+            hive-release-capsule.json
+            hive-release-capsule-replay.json
+            hive-release-history.json
+            hive-release-history-audit.json
+          if-no-files-found: warn
+          retention-days: 30

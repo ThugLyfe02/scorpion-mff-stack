@@ -1,0 +1,32 @@
+[Unit]
+Description=Scorpion independently authorized capture transition (offline)
+Conflicts=scorpion-institutional-capture.service
+
+[Service]
+Type=oneshot
+User=scorpion-capture
+Group=scorpion-capture
+UMask=0077
+StateDirectory=scorpion-institutional-capture
+StateDirectoryMode=0700
+LoadCredential=policy:/etc/scorpion/capture/policy
+LoadCredential=policy-pin:/etc/scorpion/capture/policy-pin
+LoadCredential=witness-key:/etc/scorpion/capture/witness-key
+LoadCredential=authorization:/etc/scorpion/capture/authorization
+ExecStart=/opt/scorpion/venv/bin/python -I -m scorpion.institutional_checkpoint_worker
+TimeoutStartSec=120
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+LockPersonality=yes
+RestrictSUIDSGID=yes
+MemoryMax=768M
+TasksMax=16

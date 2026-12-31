@@ -1,0 +1,13 @@
+[Unit]
+Description=Independent local HIVE heartbeat observation
+
+[Service]
+Type=oneshot
+User=scorpion-hive
+Group=scorpion-hive
+Environment=SCORPION_HIVE_STATE_DIR=/var/lib/scorpion-hive
+ExecStart=/opt/scorpion-hive/.venv/bin/python -m scorpion.hive_healthcheck
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

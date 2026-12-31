@@ -27,7 +27,29 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: ruff check src tests
       - run: mypy src/scorpion
+      - name: Rehearse signed prospective campaign authority
+        env:
+          PYTHONPATH: src:tests
+        run: |
+          python -m unittest -v test_hive_campaign_authority
+          python -c 'import json; from test_hive_campaign_authority import synthetic_report; print(json.dumps(synthetic_report(), sort_keys=True))' > hive-campaign-authority-report.json
+      - name: Rehearse durable campaign registry and retained receipts
+        env:
+          PYTHONPATH: src:tests
+        run: |
+          python -m unittest -v test_hive_campaign_registry
+          python -c 'import json; from test_hive_campaign_registry import synthetic_report; print(json.dumps(synthetic_report(), sort_keys=True))' > hive-campaign-registry-report.json
+      - name: Rehearse private HIVE campaign recovery
+        env:
+          PYTHONPATH: src:tests
+        run: |
+          python -m unittest -v test_hive_campaign_recovery
+          python -c 'import json; from test_hive_campaign_recovery import synthetic_report; print(json.dumps(synthetic_report(), sort_keys=True))' > hive-campaign-recovery-report.json
       - run: pytest
+      - name: Run isolated HIVE canary without credentials
+        run: python -m scorpion.hive_canary > hive-canary-report.json
+      - name: Run unified synthetic HIVE qualification
+        run: python -m scorpion.hive_qualification > hive-qualification-report.json
       - name: Rehearse paper failure invariants offline
         run: python -m scorpion paper-runtime-lab --out paper-runtime-lab-report.json
       - name: Rehearse Aegis validator and combined-fault invariants
@@ -58,6 +80,11 @@ jobs:
         with:
           name: paper-runtime-lab-${{ matrix.python-version }}-${{ github.run_attempt }}
           path: |
+            hive-canary-report.json
+            hive-qualification-report.json
+            hive-campaign-authority-report.json
+            hive-campaign-registry-report.json
+            hive-campaign-recovery-report.json
             paper-runtime-lab-report.json
             aegis-mirage-report.json
             aegis-foundry-report.json
