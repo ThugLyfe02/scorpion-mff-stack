@@ -66,3 +66,7 @@ Do **not** commit Robinhood tokens, Discord bot tokens, or `.env`. Channel IDs a
 ## License
 
 Private. Collaborators only.
+
+## Institutional research lab
+
+See [institutional research foundation](institutional/README.md) for the four pinned upstream repositories, synthetic-only qualification, and restricted agent interfaces. This does not enable trading or change the existing risk governor.

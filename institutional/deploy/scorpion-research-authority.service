@@ -1,0 +1,33 @@
+[Unit]
+Description=Scorpion private research enrollment authority (mTLS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=scorpion-authority
+Group=scorpion-authority
+WorkingDirectory=/opt/scorpion
+ExecStart=/opt/scorpion/venv/bin/python -m institutional.research.custody --directory /var/lib/scorpion-authority --config authority.json --host 127.0.0.1 --port 8443
+StateDirectory=scorpion-authority
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LockPersonality=true
+TasksMax=64
+MemoryMax=512M
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+[submodule "vendor/agent_skills"]
+	path = vendor/agent_skills
+	url = https://github.com/janestreet/agent_skills.git
+[submodule "vendor/gs-quant"]
+	path = vendor/gs-quant
+	url = https://github.com/goldmansachs/gs-quant.git
+[submodule "vendor/ArcticDB"]
+	path = vendor/ArcticDB
+	url = https://github.com/man-group/ArcticDB.git
+[submodule "vendor/arcticdb_mcp"]
+	path = vendor/arcticdb_mcp
+	url = https://github.com/YMuskrat/arcticdb_mcp.git
