@@ -14,7 +14,7 @@ import re
 import stat
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from .provenance import canonical_json
 from .screenshot_trade_intelligence import MAX_IMAGE
@@ -81,7 +81,7 @@ def make_server(directory: Path, token: str, port: int = 8765) -> HTTPServer:
             return
 
         def _host(self) -> str:
-            return f"127.0.0.1:{self.server.server_port}"
+            return f"127.0.0.1:{cast(HTTPServer, self.server).server_port}"
 
         def _reply(self, status: int, body: bytes, content_type: str) -> None:
             self.send_response(status)
