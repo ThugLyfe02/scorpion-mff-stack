@@ -26,6 +26,7 @@ from .options_paper_ledger import Intent, OptionPaperLedger, validate_symbol
 from .options_paper_probe import OptionsPaperProbe
 from .paper_artifact_io import publish_private_artifact
 from .provenance import canonical_json, stable_hash
+from .screenshot_quote_guard import QuoteReceipt, validate_refresh
 from .screenshot_trade_intelligence import _timestamp
 
 SCALE = 10**6
@@ -52,6 +53,7 @@ def prepare_review(
     pinned_account: str, max_fee_cents_per_contract: int,
     clock_ns: Callable[[], int] = time.time_ns,
     ledger: OptionPaperLedger | None = None,
+    quote_reader: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Resolve a committed, fresh external screenshot to exact broker economics.
 
@@ -73,7 +75,9 @@ def prepare_review(
         raise ValueError("external screenshot candidate required")
     candidate = row["candidate"]
     blocked = integrity.blocked(registry)
-    if pin in blocked or candidate["intent_id"] in blocked or start >= candidate["expires_ns"]:
+    source_deadline = min(policy["expires_ns"], row["source_ns"]+policy["max_source_age_ns"])
+    if (pin in blocked or candidate["intent_id"] in blocked or start >= source_deadline
+            or (quote_reader is None and start >= candidate["expires_ns"])):
         raise ValueError("screenshot stale or quarantined")
     symbol = occ(candidate["contract_key"])
     # No rounding up through the screenshot limit; unsupported precision abstains.
@@ -90,7 +94,17 @@ def prepare_review(
             symbol, root, side.lower(), Decimal(strike), date.fromisoformat(expiry)):
         raise ValueError("broker contract mismatch")
     now = integer(clock_ns(), start, MAX_NS)
-    if now >= candidate["expires_ns"]:
+    receipt: QuoteReceipt | None = None
+    if quote_reader is not None:
+        envelope = quote_reader()
+        now = integer(clock_ns(), now, MAX_NS)
+        receipt = validate_refresh(
+            policy, row, envelope, clock_ns=now, limit_microusd=candidate["limit_microusd"],
+            minimum_size=1, excluded_quotes=set(registry.screenshot_quotes) | blocked,
+            after_ns=row["as_of_ns"],
+        )
+    expires_ns = candidate["expires_ns"] if receipt is None else receipt.expires_ns
+    if now >= expires_ns:
         raise ValueError("screenshot expired during broker verification")
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN")
@@ -101,6 +115,8 @@ def prepare_review(
     unit_cost = premium*100+fee
     qty = min(candidate["quantity"], initial_cap//unit_cost,
               buying_power_cents//unit_cost, policy["max_debit_microusd"]//(unit_cost*10_000))
+    if receipt is not None:
+        qty = min(qty, receipt.ask_size)
     if qty <= 0:
         raise ValueError("no bounded initial allocation")
     # Same message generation anchor as the existing text-call entry bridge.
@@ -109,7 +125,7 @@ def prepare_review(
                     qty, premium, fee)
     result = {"schema": "scorpion.screenshot-broker-review.v1", "authority": "REVIEW_ONLY",
               "journal_head": expected_head, "evidence_sha256": pin,
-              "as_of_ns": now, "expires_ns": candidate["expires_ns"],
+              "as_of_ns": now, "expires_ns": expires_ns,
               "account_sha256": stable_hash(pinned_account),
               "account_evidence_sha256": digest(account.evidence_sha256),
               "contract_evidence_sha256": digest(contract.evidence_sha256),
@@ -120,6 +136,8 @@ def prepare_review(
               "status": "REQUIRES_INDEPENDENT_REVIEW_AND_RESERVATION",
               "portfolio_reservation_verified": False, "expected_alpha_verified": False,
               "authorizes_orders": False, "authorizes_live_trading": False}
+    if receipt is not None:
+        result["reservation_quote"] = receipt.journal_record()
     report = {**result, "report_sha256": stable_hash(result)}
     if ledger is None:
         return report
@@ -130,14 +148,14 @@ def prepare_review(
     with closing(_connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         _scan(db, expected_head)
-        if integer(clock_ns(), now, MAX_NS) >= candidate["expires_ns"]:
+        if integer(clock_ns(), now, MAX_NS) >= expires_ns:
             raise ValueError("candidate expired before reservation")
         client_id = ledger.prepare_screenshot(
             intent, symbol=symbol, equity_cents=equity_cents,
             evidence_sha256=pin, journal_head=expected_head,
             review_sha256=report["report_sha256"],
-            source_deadline_ns=min(policy["expires_ns"],
-                                   row["source_ns"]+policy["max_source_age_ns"]),
+            source_deadline_ns=source_deadline,
+            quote_receipt=receipt.journal_record() if receipt else None,
         )
     reservation = {"schema": "scorpion.screenshot-paper-reservation.v1",
                    "authority": "REVIEW_ONLY", "review": report, "client_id": client_id,
@@ -155,6 +173,7 @@ def main() -> int:
     parser.add_argument("--max-fee-cents", type=int, required=True)
     parser.add_argument("--reserve-ledger", type=Path)
     parser.add_argument("--portfolio-cap-cents", type=int)
+    parser.add_argument("--refresh-quote", type=Path)
     args = parser.parse_args()
     account = os.environ.get("SCORPION_OPTIONS_ALPACA_PAPER_ACCOUNT", "")
     if not account:
@@ -172,9 +191,23 @@ def main() -> int:
             ledger = OptionPaperLedger(args.reserve_ledger, account, args.portfolio_cap_cents)
         elif args.portfolio_cap_cents is not None:
             raise ValueError("portfolio cap without ledger")
+        quote_reader = None
+        if args.refresh_quote is not None:
+            from .options_paper_operator import _private_json
+
+            quote_path = args.refresh_quote
+
+            def read_quote() -> dict[str, Any]:
+                data = _private_json(quote_path)
+                if not isinstance(data, dict):
+                    raise ValueError("signed refresh quote required")
+                return data
+
+            quote_reader = read_quote
         report = prepare_review(
             args.journal, args.head, args.evidence, probe=OptionsPaperProbe(account),
             pinned_account=account, max_fee_cents_per_contract=args.max_fee_cents, ledger=ledger,
+            quote_reader=quote_reader,
         )
         publish_private_artifact(args.output, canonical_json(report).encode())
     except (ValueError, OSError):
@@ -185,4 +218,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
 

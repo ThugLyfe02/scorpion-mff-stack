@@ -19,9 +19,8 @@ from .institutional_asset_journal import _scan
 from .institutional_filings import MAX_NS
 from .market_asset_memory import _connect
 from .market_intelligence_assets import digest, integer
-from .provenance import stable_hash
 from .screenshot_broker_review import occ
-from .screenshot_trade_intelligence import SCALE, _signed
+from .screenshot_quote_guard import QuoteReceipt, validate_refresh
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +28,7 @@ class FreshProof:
     quote_sha256: str
     expires_ns: int
     clock_ns: Callable[[], int]
+    receipt: QuoteReceipt
 
     def require_fresh(self) -> None:
         if integer(self.clock_ns(), 1, MAX_NS) >= self.expires_ns:
@@ -81,26 +81,18 @@ class ScreenshotDispatchGate:
                     or limit > candidate["limit_microusd"]
                     or qty*(100*limit+fee) > policy["max_debit_microusd"]):
                 raise ValueError("reserved economics differ from screenshot candidate")
-            quote = _signed(self.quote_reader(), policy["quote_key"], "QUOTE")
-            _fields(quote, {"policy_sha256", "source_sha256", "contract_key", "quote_id_sha256",
-                            "data_class", "event_ns", "known_ns", "bid_microusd", "ask_microusd",
-                            "ask_size", "multiplier", "session_open"})
-            if (quote["policy_sha256"], quote["source_sha256"], quote["contract_key"],
-                    quote["data_class"]) != (stable_hash(policy), report["source_sha256"],
-                                             candidate["contract_key"], policy["data_class"]):
-                raise ValueError("final quote evidence mismatch")
-            quote_id = digest(quote["quote_id_sha256"])
-            if quote_id in registry.screenshot_quotes or quote_id in blocked:
-                raise ValueError("final quote reused or quarantined")
+            earlier = row.get("screenshot_reservation_quote")
+            excluded = set(registry.screenshot_quotes) | blocked
+            after = report["as_of_ns"]
+            if earlier is not None:
+                if not isinstance(earlier, dict):
+                    raise ValueError("invalid reservation quote binding")
+                excluded.add(digest(earlier["quote_sha256"]))
+                after = integer(earlier["event_ns"], after, MAX_NS)
+            envelope = self.quote_reader()
             clock = integer(self.clock_ns(), registry.last_clock, MAX_NS)
-            event = integer(quote["event_ns"], report["as_of_ns"]+1, clock)
-            integer(quote["known_ns"], event, clock)
-            bid = integer(quote["bid_microusd"], 1, 10**12)
-            ask = integer(quote["ask_microusd"], bid, 10**12)
-            integer(quote["ask_size"], qty, 10**6)
-            integer(quote["multiplier"], 100, 100)
-            expiry = min(deadline, event+policy["max_quote_age_ns"])
-            if (quote["session_open"] is not True or clock >= expiry or ask > limit
-                    or (ask-bid)*2*SCALE > policy["max_spread_ppm"]*(ask+bid)):
-                raise ValueError("final quote stale, illiquid or outside reserved limit")
-            yield FreshProof(quote_id, expiry, self.clock_ns)
+            receipt = validate_refresh(
+                policy, report, envelope, clock_ns=clock, minimum_size=qty,
+                limit_microusd=limit, excluded_quotes=excluded, after_ns=after,
+            )
+            yield FreshProof(receipt.quote_sha256, receipt.expires_ns, self.clock_ns, receipt)

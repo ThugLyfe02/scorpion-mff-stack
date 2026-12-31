@@ -22,16 +22,21 @@ def stage(source: Path, directory: Path, *, received_ns: int | None = None) -> d
     A source signer must separately obtain original authorized message metadata.
     Deduplication uses the exact image bytes, not a client-supplied filename.
     """
-    stamp = integer(time.time_ns() if received_ns is None else received_ns, 1, MAX_NS)
-    info = directory.lstat()
-    if (not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077
-            or info.st_uid != os.geteuid()):
-        raise ValueError("private owned upload directory required")
     fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             raise ValueError("regular upload required")
         raw = handle.read(MAX_IMAGE+1)
+    return stage_bytes(raw, directory, received_ns=received_ns)
+
+
+def stage_bytes(raw: bytes, directory: Path, *, received_ns: int | None = None) -> dict[str, Any]:
+    """Content-addressed staging for trusted local interfaces, never order admission."""
+    stamp = integer(time.time_ns() if received_ns is None else received_ns, 1, MAX_NS)
+    info = directory.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077
+            or info.st_uid != os.geteuid()):
+        raise ValueError("private owned upload directory required")
     width, height = png_dimensions(raw)
     pin = hashlib.sha256(raw).hexdigest()
     image_path = directory/(pin+".png")
@@ -65,3 +70,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

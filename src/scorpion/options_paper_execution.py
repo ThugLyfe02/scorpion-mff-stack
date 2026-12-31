@@ -328,6 +328,7 @@ class OptionsPaperExecution:
                 self.ledger.claim_dispatch(
                     permit.client_id, permit.operation, commitment, permit_hash,
                     screenshot_quote_sha256=proof.quote_sha256,
+                    screenshot_quote_receipt=proof.receipt.journal_record(),
                 )
             # If the claim took too long, do not send; remain UNKNOWN for review.
             permit.verify(self._reviewer_key, datetime.now(UTC))
@@ -342,4 +343,5 @@ class OptionsPaperExecution:
     def reconcile(self, client_id: str) -> bool:
         """No automatic resend, even if the provider returns 404."""
         return self.ledger.observe(self._probe.order(client_id))
+
 

@@ -6,6 +6,7 @@ The operator and transport must authenticate independently of this journal.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
 import time
@@ -15,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from .provenance import stable_hash
+from .provenance import canonical_json, stable_hash
 
 _TERMINAL = frozenset({"FILLED", "CANCELLED", "REJECTED", "EXPIRED"})
 _BUY_STAGES = {"ENTRY": 30, "DIP": 40, "REENTRY": 30}
@@ -50,6 +51,14 @@ CREATE TABLE IF NOT EXISTS option_screenshot_bindings (
 CREATE TABLE IF NOT EXISTS option_screenshot_dispatch_evidence (
     intent_id TEXT PRIMARY KEY REFERENCES option_intents(intent_id),
     quote_sha256 TEXT NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS option_screenshot_quote_receipts (
+    intent_id TEXT NOT NULL REFERENCES option_intents(intent_id),
+    phase TEXT NOT NULL CHECK(phase IN ('RESERVATION','DISPATCH')),
+    quote_sha256 TEXT NOT NULL UNIQUE,
+    event_ns INTEGER NOT NULL, decision_ns INTEGER NOT NULL, expires_ns INTEGER NOT NULL,
+    envelope_json TEXT NOT NULL, receipt_sha256 TEXT NOT NULL,
+    PRIMARY KEY(intent_id, phase)
 );
 CREATE TABLE IF NOT EXISTS option_opening_history (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1),
@@ -230,7 +239,7 @@ class OptionPaperLedger:
     def prepare_screenshot(
         self, intent: Intent, *, symbol: str, equity_cents: int,
         evidence_sha256: str, journal_head: str, review_sha256: str,
-        source_deadline_ns: int,
+        source_deadline_ns: int, quote_receipt: dict[str, object] | None = None,
     ) -> str:
         """One transaction: freeze call budget, reserve risk and bind evidence.
 
@@ -262,7 +271,42 @@ class OptionPaperLedger:
             client_id = self._prepare(db, intent)
             db.execute("INSERT INTO option_screenshot_bindings VALUES (?,?,?,?,?)",
                        (client_id, evidence_sha256, journal_head, review_sha256, source_deadline_ns))
+            if quote_receipt is not None:
+                self._record_quote(db, client_id, "RESERVATION", quote_receipt, source_deadline_ns)
         return client_id
+
+    @staticmethod
+    def _record_quote(
+        db: sqlite3.Connection, client_id: str, phase: str,
+        receipt: dict[str, object], deadline: int,
+    ) -> None:
+        if set(receipt) != {"quote_sha256", "event_ns", "decision_ns", "expires_ns",
+                            "envelope_json"}:
+            raise ValueError("invalid quote receipt roster")
+        quote_id = receipt["quote_sha256"]
+        event, decision, expiry = (receipt[key] for key in ("event_ns", "decision_ns", "expires_ns"))
+        raw = receipt["envelope_json"]
+        if (not isinstance(quote_id, str) or not re.fullmatch(r"[a-f0-9]{64}", quote_id)
+                or type(event) is not int or type(decision) is not int or type(expiry) is not int
+                or not 0 < event <= decision < expiry <= deadline
+                or not isinstance(raw, str) or len(raw.encode()) > 16_384):
+            raise ValueError("invalid quote receipt bounds")
+        envelope = json.loads(raw)
+        if (not isinstance(envelope, dict) or set(envelope) != {"payload", "signature"}
+                or not isinstance(envelope["payload"], dict)
+                or envelope["payload"].get("quote_id_sha256") != quote_id
+                or envelope["payload"].get("event_ns") != event
+                or canonical_json(envelope) != raw):
+            raise ValueError("quote receipt binding")
+        prior = db.execute(
+            """SELECT 1 FROM option_screenshot_dispatch_evidence WHERE quote_sha256=?
+               UNION ALL SELECT 1 FROM option_screenshot_quote_receipts WHERE quote_sha256=?""",
+            (quote_id, quote_id),
+        ).fetchone()
+        if prior is not None:
+            raise ValueError("quote previously consumed")
+        db.execute("INSERT INTO option_screenshot_quote_receipts VALUES (?,?,?,?,?,?,?,?)",
+                   (client_id, phase, quote_id, event, decision, expiry, raw, stable_hash(receipt)))
 
     def _prepare(self, db: sqlite3.Connection, intent: Intent) -> str:
         prior = db.execute(
@@ -422,7 +466,18 @@ class OptionPaperLedger:
         bindings = {row["intent_id"]: dict(row) for row in db.execute(
             "SELECT * FROM option_screenshot_bindings"
         )}
+        receipts: dict[tuple[str, str], dict[str, object]] = {}
+        for receipt in db.execute("SELECT * FROM option_screenshot_quote_receipts"):
+            data = {k: receipt[k] for k in ("quote_sha256", "event_ns", "decision_ns",
+                                            "expires_ns", "envelope_json")}
+            if stable_hash(data) != receipt["receipt_sha256"]:
+                raise ValueError("quote receipt integrity mismatch")
+            receipts[(receipt["intent_id"], receipt["phase"])] = data
         for row in rows:
+            for phase in ("RESERVATION", "DISPATCH"):
+                receipt_data = receipts.get((str(row["intent_id"]), phase))
+                if receipt_data is not None:
+                    row["screenshot_"+phase.lower()+"_quote"] = receipt_data
             if row["intent_id"] in bindings:
                 row["screenshot_binding"] = bindings[row["intent_id"]]
         return rows
@@ -466,6 +521,7 @@ class OptionPaperLedger:
     def claim_dispatch(
         self, client_id: str, operation: str, book_sha256: str, permit_sha256: str,
         *, screenshot_quote_sha256: str | None = None,
+        screenshot_quote_receipt: dict[str, object] | None = None,
     ) -> None:
         """Persist ambiguity BEFORE transport. A claimed operation is never retried."""
         if operation not in ("SUBMIT", "CANCEL"):
@@ -490,11 +546,20 @@ class OptionPaperLedger:
             ).fetchone():
                 raise ValueError("dispatch already claimed")
             tagged = "screenshot_binding" in row and operation == "SUBMIT"
-            if tagged != (screenshot_quote_sha256 is not None):
+            if tagged != (screenshot_quote_sha256 is not None) or tagged != (
+                    screenshot_quote_receipt is not None):
                 raise ValueError("screenshot dispatch proof required only for tagged submission")
             if screenshot_quote_sha256 is not None:
                 if not re.fullmatch(r"[a-f0-9]{64}", screenshot_quote_sha256):
                     raise ValueError("invalid screenshot quote commitment")
+                if (screenshot_quote_receipt is None
+                        or screenshot_quote_receipt["quote_sha256"] != screenshot_quote_sha256):
+                    raise ValueError("dispatch quote receipt mismatch")
+                binding = row["screenshot_binding"]
+                if not isinstance(binding, dict):
+                    raise ValueError("missing screenshot binding")
+                self._record_quote(db, client_id, "DISPATCH", screenshot_quote_receipt,
+                                   int(binding["source_deadline_ns"]))
                 db.execute("INSERT INTO option_screenshot_dispatch_evidence VALUES (?,?)",
                            (client_id, screenshot_quote_sha256))
             db.execute("INSERT OR IGNORE INTO option_opening_history VALUES (1,?,?)", history)
@@ -502,4 +567,5 @@ class OptionPaperLedger:
                        (client_id, operation, permit_sha256))
             db.execute("UPDATE option_intents SET state='UNKNOWN' WHERE intent_id=?",
                        (client_id,))
+
 

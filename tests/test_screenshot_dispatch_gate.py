@@ -66,7 +66,8 @@ def test_atomic_reservation_and_claim_proof(tmp_path: Path) -> None:
     gate = ScreenshotDispatchGate(path, lambda: fresh(q, keys), clock_ns=lambda: T+22)
     with gate.prove(rows[0]) as proof:
         ledger.claim_dispatch(client, "SUBMIT", book, "a"*64,
-                              screenshot_quote_sha256=proof.quote_sha256)
+                              screenshot_quote_sha256=proof.quote_sha256,
+                              screenshot_quote_receipt=proof.receipt.journal_record())
     assert ledger.summary()["unknown"] == 1
 
 
@@ -218,7 +219,8 @@ def test_expire_only_unclaimed_never_unknown(tmp_path: Path) -> None:
     gate = ScreenshotDispatchGate(path, lambda: fresh(q, keys), clock_ns=lambda: T+22)
     with gate.prove(rows[0]) as proof:
         ledger2.claim_dispatch(r["client_id"], "SUBMIT", book, "a"*64,
-                               screenshot_quote_sha256=proof.quote_sha256)
+                               screenshot_quote_sha256=proof.quote_sha256,
+                              screenshot_quote_receipt=proof.receipt.journal_record())
     assert ledger2.expire_unclaimed_screenshots(now_ns=T+60*10**9) == 0
     assert ledger2.summary()["unknown"] == 1 and ledger2.summary()["reserved_cents"] == 24_200
 
@@ -235,3 +237,73 @@ def test_observatory_counts_shared_root_and_unobserved_reservations(tmp_path: Pa
     assert r["same_root_multi_call_collisions"] == ["ABC"]
     assert r["gross_purchase_reservations_cents_by_root"] == {"ABC": 34_300}
     assert not r["net_portfolio_risk_verified"]
+
+
+
+def test_refresh_after_initial_expiry_does_not_extend_source_or_price(tmp_path: Path) -> None:
+    from scorpion.screenshot_execution_observatory import report
+
+    path, keys, result, head, ledger, q = enrolled(tmp_path)
+    now = T+4*10**9
+    with pytest.raises(ValueError, match="stale"):
+        broker.prepare_review(path, head, result["report_sha256"], probe=probe(),
+                              pinned_account="paper-test", max_fee_cents_per_contract=100,
+                              clock_ns=lambda: now, ledger=ledger)
+    refresh = fresh(q, keys, event_ns=now-2, known_ns=now-1, ask_size=1)
+    r = broker.prepare_review(
+        path, head, result["report_sha256"], probe=probe(), pinned_account="paper-test",
+        max_fee_cents_per_contract=100, clock_ns=lambda: now, ledger=ledger,
+        quote_reader=lambda: refresh,
+    )
+    assert r["review"]["quantity"] == 1 and r["review"]["limit_cents"] == 120
+    ledger.review(r["client_id"], "operator")
+    rows, book = ledger.execution_view()
+    assert rows[0]["screenshot_reservation_quote"] == r["review"]["reservation_quote"]
+    gate = ScreenshotDispatchGate(path, lambda: refresh, clock_ns=lambda: now+10)
+    with pytest.raises(ValueError, match="reused"), gate.prove(rows[0]):
+        pytest.fail("reservation quote reused")
+    later = fresh(q, keys, quote_id_sha256="e"*64, event_ns=now+3, known_ns=now+4)
+    gate = ScreenshotDispatchGate(path, lambda: later, clock_ns=lambda: now+10)
+    with gate.prove(rows[0]) as proof:
+        ledger.claim_dispatch(r["client_id"], "SUBMIT", book, "a"*64,
+                              screenshot_quote_sha256=proof.quote_sha256,
+                              screenshot_quote_receipt=proof.receipt.journal_record())
+    audit = report(ledger)
+    assert audit["signed_quote_age_at_decision"]["dispatch"]["p95_ns"] == 7
+    assert audit["reservation_to_dispatch_decision"]["count"] == 1
+    assert not audit["broker_network_latency_verified"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"ask_microusd": 1_210_000}, {"ask_size": 0}, {"session_open": False},
+    {"contract_key": "XYZ|CALL|100|2027-01-15"},
+])
+def test_refresh_refuses_unacceptable_market(tmp_path: Path, changes: Any) -> None:
+    path, keys, result, head, ledger, q = enrolled(tmp_path)
+    now = T+4*10**9
+    quote = fresh(q, keys, event_ns=now-2, known_ns=now-1, **changes)
+    with pytest.raises(ValueError):
+        broker.prepare_review(
+            path, head, result["report_sha256"], probe=probe(), pinned_account="paper-test",
+            max_fee_cents_per_contract=100, clock_ns=lambda: now, ledger=ledger,
+            quote_reader=lambda: quote,
+        )
+    assert ledger.summary()["reserved_cents"] == 0
+
+
+def test_receipt_corruption_fails_closed(tmp_path: Path) -> None:
+    import sqlite3
+
+    path, keys, result, head, ledger, q = enrolled(tmp_path)
+    r = reserve(path, result, head, ledger)
+    ledger.review(r["client_id"], "operator")
+    rows, book = ledger.execution_view()
+    gate = ScreenshotDispatchGate(path, lambda: fresh(q, keys), clock_ns=lambda: T+22)
+    with gate.prove(rows[0]) as proof:
+        ledger.claim_dispatch(r["client_id"], "SUBMIT", book, "a"*64,
+                              screenshot_quote_sha256=proof.quote_sha256,
+                              screenshot_quote_receipt=proof.receipt.journal_record())
+    with sqlite3.connect(ledger.path) as db:
+        db.execute("UPDATE option_screenshot_quote_receipts SET decision_ns=decision_ns+1")
+    with pytest.raises(ValueError, match="integrity"):
+        ledger.execution_view()
