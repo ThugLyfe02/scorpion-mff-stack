@@ -1,0 +1,16 @@
+[Unit]
+Description=Scorpion daily evidence room with independently signed retained anchor
+
+[Service]
+Type=oneshot
+User=scorpion-research
+Group=scorpion-research
+UMask=0077
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-evidence-witness evidence-room --lake /var/lib/scorpion-research/evidence.sqlite --journal /var/lib/scorpion-research/witness-client.sqlite --stream scorpion-research-v1 --producer-public /etc/scorpion-witness/producer.pub --witness-public /etc/scorpion-witness/witness.pub --destination /var/lib/scorpion-research/witnessed-evidence-room
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+ReadWritePaths=/var/lib/scorpion-research
+RestrictAddressFamilies=AF_UNIX

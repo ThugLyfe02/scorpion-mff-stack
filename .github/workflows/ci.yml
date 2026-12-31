@@ -26,3 +26,18 @@ jobs:
       - run: ruff check src tests
       - run: mypy src/scorpion
       - run: pytest
+  entitled-sdk-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -e ".[dev,marketdata]"
+      - name: Verify pinned SDK contract without connecting or using a key
+        run: python -m pytest tests/test_compound_databento_sdk.py
+        env:
+          SCORPION_REQUIRE_VENDOR_SDK: "1"

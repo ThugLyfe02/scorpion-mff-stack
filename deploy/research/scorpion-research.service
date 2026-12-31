@@ -1,0 +1,28 @@
+[Unit]
+Description=Scorpion prospective research-only campaign
+After=local-fs.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+ConditionPathExists=/etc/scorpion-research/campaign.json
+
+[Service]
+Type=simple
+User=scorpion-research
+Group=scorpion-research
+UMask=0077
+WorkingDirectory=/var/lib/scorpion-research
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops run --config /etc/scorpion-research/campaign.json --lake /var/lib/scorpion-research/evidence.sqlite --runtime-db /srv/scorpion/runtime/scorpion.db --worker campaign-1 --heartbeat /var/lib/scorpion-research/heartbeat.json --stop-file /var/lib/scorpion-research/STOP --iterations 0
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/srv/scorpion/runtime /etc/scorpion-research
+ReadWritePaths=/var/lib/scorpion-research
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+
+[Install]
+WantedBy=multi-user.target

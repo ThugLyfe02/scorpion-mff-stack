@@ -1,0 +1,27 @@
+[Unit]
+Description=Scorpion fixed-deadline prospective research settlement
+
+[Service]
+Type=oneshot
+User=scorpion-research
+Group=scorpion-research
+UMask=0077
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops settle-due --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops research-admission --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops execution-truth --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops capacity-observatory --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops direction-replication --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops calibration-observatory --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops predictive-health --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops decision-attribution --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops capital-preservation --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops research-frontier --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops regime-memory --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops failure-replay --lake /var/lib/scorpion-research/evidence.sqlite
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops research-lineage --lake /var/lib/scorpion-research/evidence.sqlite
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/scorpion-research
+PrivateNetwork=yes

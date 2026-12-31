@@ -1,0 +1,26 @@
+[Unit]
+Description=Scorpion deadline-enforced research prediction worker
+After=local-fs.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+ConditionPathExists=/var/lib/scorpion-research/evidence.sqlite
+
+[Service]
+Type=simple
+User=scorpion-research
+Group=scorpion-research
+UMask=0077
+WorkingDirectory=/var/lib/scorpion-research
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops prediction-worker --lake /var/lib/scorpion-research/evidence.sqlite --stop-file /var/lib/scorpion-research/STOP --iterations 0 --interval 0.1
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/scorpion-research
+RestrictAddressFamilies=AF_UNIX
+PrivateNetwork=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Automatically settle due preregistered Scorpion research windows
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+
+[Install]
+WantedBy=timers.target

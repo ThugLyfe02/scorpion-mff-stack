@@ -1,0 +1,26 @@
+[Unit]
+Description=Scorpion entitled OPRA observation-only feed
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/scorpion-research/campaign.json
+
+[Service]
+Type=simple
+User=scorpion-research
+Group=scorpion-research
+UMask=0077
+EnvironmentFile=/etc/scorpion-research/marketdata.env
+WorkingDirectory=/var/lib/scorpion-research
+ExecStart=/opt/scorpion-research/venv/bin/scorpion-compound-ops quotes --config /etc/scorpion-research/campaign.json --lake /var/lib/scorpion-research/evidence.sqlite --stop-file /var/lib/scorpion-research/STOP --connect
+# Deliberately no blind reconnect on entitlement, provider, or integrity errors.
+Restart=no
+TimeoutStopSec=20
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/scorpion-research
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
